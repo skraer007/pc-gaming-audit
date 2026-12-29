@@ -1,0 +1,215 @@
+# Stage 1: commands and interpretation (read-only)
+
+Save everything to `_pc_audit/`. Never paste raw JSON/CSV/logs into chat — only summaries.
+If a command is unavailable or access is denied, write `UNVERIFIED` and the reason.
+
+## 0. Artifacts
+
+| File | Contents |
+|---|---|
+| `system.json` | OS, CPU, board, BIOS, GPU, RAM, disks, volumes, power, Game Mode, HAGS, VBS/HVCI, Secure Boot, adapters, IP, DNS, routes |
+| `processes.csv` | process snapshot: CPU% (delta), RAM, IO, path, signature |
+| `autostart.json` | Run/RunOnce, StartupApproved, Startup folders, Win32_StartupCommand |
+| `tasks.json` | non-Microsoft tasks: triggers, actions, run level, last result |
+| `services.json` | third-party services and kernel drivers |
+| `karing_zapret.json` | Karing/zapret/VPN processes, services, drivers, ports, connections, config dirs, related events |
+| `apps_games.json/.txt` | launchers, game libraries, game folders, installed programs, Start Menu shortcuts |
+| `events_audit.txt` | BSOD, Kernel-Power, disk153/storahci129/WHEA, DCOM, SCM, Firewall, Application |
+| `disks_audit.txt` | physical disks, reliability, SMART attributes, events, optional read test |
+| `minidumps_audit.txt` | BugCheck/Kernel-Power, minidump headers, LiveKernel/WER |
+| `whea_audit.txt` | WHEA-Logger CPER sections/types/severity, nvlddmkm |
+| `karing_inspect.txt` | Karing mode, configs, rules, routes/DNS/proxy, API `/connections` |
+| `latencymon.txt` | LatencyMon presence/reports (or NOT FOUND) |
+| `report.md` | compact stage 1 report |
+
+## 1. M1 — system, hardware, power, security
+
+```powershell
+Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture,InstallDate,LastBootUpTime
+Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' | Select-Object DisplayVersion,UBR
+Get-CimInstance Win32_Processor | Select-Object Name,Manufacturer,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,CurrentClockSpeed
+Get-CimInstance Win32_BaseBoard | Select-Object Manufacturer,Product,Version
+Get-CimInstance Win32_BIOS | Select-Object Manufacturer,SMBIOSBIOSVersion,ReleaseDate
+Get-CimInstance Win32_VideoController | Select-Object Name,AdapterCompatibility,DriverVersion,DriverDate,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate
+Get-CimInstance Win32_PhysicalMemory | Select-Object DeviceLocator,Capacity,Speed,ConfiguredClockSpeed,Manufacturer,PartNumber
+Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,PCSystemType,TotalPhysicalMemory
+Get-CimInstance Win32_Battery | Select-Object Name,BatteryStatus,EstimatedChargeRemaining
+Get-PhysicalDisk | Select-Object DeviceId,FriendlyName,MediaType,BusType,Size,HealthStatus,OperationalStatus,FirmwareVersion
+Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter,FileSystemType,Size,SizeRemaining
+powercfg /getactivescheme
+powercfg /list
+powercfg /q   # save full output; parse key settings
+Get-CimInstance Win32_PageFileSetting; Get-CimInstance Win32_PageFileUsage
+```
+
+Registry/security:
+
+```powershell
+Get-ItemProperty 'HKCU:\Software\Microsoft\GameBar' | Select-Object AutoGameModeEnabled,AllowAutoGameMode
+Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers' | Select-Object HwSchMode
+Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard |
+  Select-Object VirtualizationBasedSecurityStatus,SecurityServicesRunning,SecurityServicesConfigured
+Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' | Select-Object Enabled
+try { Confirm-SecureBootUEFI } catch { 'UNVERIFIED: ' + $_.Exception.Message }
+Get-NetAdapter | Select-Object Name,InterfaceDescription,Status,ifIndex,LinkSpeed,DriverVersion,DriverProvider
+Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias,IPAddress,PrefixLength,AddressState
+Get-DnsClientServerAddress -AddressFamily IPv4 | Select-Object InterfaceAlias,ServerAddresses
+Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Select-Object InterfaceAlias,NextHop,RouteMetric,InterfaceMetric
+Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' |
+  Select-Object ProxyEnable,ProxyServer,ProxyOverride,AutoConfigURL
+```
+
+In `powercfg /q` look at: `PROCTHROTTLEMIN/MAX`, `PERFBOOSTMODE`, `PERFBOOSTPOL`, `PERFEPP`, `CPMINCORES/CPMAXCORES`, `LATENCYHINT`, cooling policy, PCIe ASPM, USB selective suspend, sleep/hibernate/disk idle. Explain trade-offs: min CPU 100% = responsiveness at the cost of idle temps; boost aggressive/EPP 10 is normal for gaming; parking off is useful for games; change only after baseline.
+
+`HwSchMode`: 2 = HAGS on, 1 = off. `VirtualizationBasedSecurityStatus`: 2 = running, 1 = configured-not-running, 0 = off. `PCSystemType`: 2 = mobile/laptop, 1 = desktop. BIOS-only parameters (XMP/EXPO, FCLK 1:1, Resizable BAR/Above 4G, CPPC/PBO, AGESA) are usually not readable from Windows — `UNVERIFIED`; give recommendations but do not claim facts.
+
+## 2. M2 — processes
+
+Take 3 samples over 6–10 seconds using `Get-Process` CPU deltas and `Win32_Process` IO (as in `collect_audit.ps1`). For each process: Name, PID, ParentPID, CPUPercent (delta / elapsed / logicalCPU * 100), WorkingSetMB, PrivateMB, IORead/Write MB/s, Handles, Threads, Path, Company, Product, Description, FileVersion, Signature, Signer.
+
+Interpretation:
+- exclude audit artifacts (the agent, PowerShell, Task Manager) from "background load";
+- mark games/anti-cheat `protect`;
+- unsigned processes or processes in Temp/Downloads — `review`, check path and identity;
+- heavy background apps (addon managers, browsers, launchers) — `disable-candidate` only if not protected.
+
+## 3. M3 — startup, tasks, services
+
+Sources:
+- `HKLM/HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and `RunOnce`;
+- `HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`/`RunOnce`;
+- `StartupApproved\Run`, `Run32`, `RunOnce`, `StartupFolder` (HKCU/HKLM) — byte 02/06 = enabled, 03/07 = disabled;
+- user and Common Startup folders;
+- `Get-ScheduledTask` (non-Microsoft), `Get-ScheduledTaskInfo` (LastRunTime/LastTaskResult), XML of relevant tasks;
+- `Get-CimInstance Win32_Service` (non-system paths) and `Win32_SystemDriver` (non-Microsoft).
+
+Classification:
+- `keep` — Steam, GPU/audio/network, needed games;
+- `protect` — anti-cheat software (HoYoProtect, Proteus/AAErrorPort, BattlEye, zksvc, etc.), Karing, zapret, RTCore64/Afterburner if used;
+- `review` — peripherals software, OneDrive, phone integration, USB-over-IP, sandbox services;
+- `disable-candidate` — heavy addon/build managers (unless protected), promo tasks, stale duplicates, unused VPN/sandbox/low-level drivers.
+
+About "Startup impact": Task Manager does not store the score in the registry; `StartupApproved` is only an on/off flag; numeric impact = `UNVERIFIED`. Do not invent "high/low impact" without measurement.
+
+## 4. M4 — Karing/zapret/other network filters
+
+```powershell
+Get-CimInstance Win32_Process | Where-Object { $_.Name -match '(?i)karing|zapret|winws|windivert|sing-box' } |
+  Select-Object Name,ProcessId,ParentProcessId,ExecutablePath,CommandLine
+Get-CimInstance Win32_Service | Where-Object { $_.Name -match '(?i)zapret' -or $_.PathName -match '(?i)zapret|winws' } |
+  Select-Object Name,State,StartMode,PathName
+Get-CimInstance Win32_SystemDriver | Where-Object { $_.Name -match '(?i)windivert|wintun|tun' } |
+  Select-Object Name,State,StartMode,PathName
+Get-NetTCPConnection | Where-Object { $_.State -eq 'Listen' -or $_.RemotePort -in 443,80 } | Sort-Object State,LocalPort
+Get-NetAdapter | Select-Object Name,InterfaceDescription,Status,ifIndex
+Get-NetRoute -DestinationPrefix '0.0.0.0/0'
+Get-DnsClientServerAddress -AddressFamily IPv4
+```
+
+Folders: `%APPDATA%\karing\karing`, `%LOCALAPPDATA%\karing`, `%ProgramData%\karing`, `C:\Program Files\Karing`; for zapret — `C:\Zapret2`, `C:\Program Files\zapret`, `%APPDATA%\zapret`, etc. If a product is not installed, record that and skip its steps. Detailed Karing/zapret work — in `02-karing-zapret.md`; use `scripts/karing_inspect.ps1`.
+
+## 5. M5 — event logs
+
+```powershell
+Get-WinEvent -LogName System -Oldest -MaxEvents 1
+Get-WinEvent -LogName System -MaxEvents 1
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=1001} | Where-Object { $_.ProviderName -match 'BugCheck|WER-SystemErrorReporting' }
+Get-WinEvent -FilterHashtable @{LogName='System'; Id=41,6008}
+Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2}
+Get-WinEvent -FilterHashtable @{LogName='System'; Level=3}
+Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2,3}
+```
+
+What to look for:
+
+| Provider / ID | Meaning | Action |
+|---|---|---|
+| `BugCheck` 1001, `Kernel-Power` 41, `EventLog` 6008 | blue screens / unexpected shutdowns | list dates, parse bugcheck code from minidump; correlate with drivers/hardware |
+| `disk` 153 | I/O operation retried | count by date/disk; growth + attr199 = SATA cable/port |
+| `storahci` 129 | device reset/return | same; check SATA cable, port, driver |
+| `stornvme` | NVMe errors | NVMe health, temperature, firmware |
+| `WHEA-Logger` 3/17/18/19 | hardware error (corrected/uncorrected) | parse CPER raw data; check PCIe/RAM/CPU |
+| `nvlddmkm`, `Display` 4101 | GPU driver TDR | check OC/power/temp, driver version |
+| `Microsoft-Windows-DNS-Client` 1014 | DNS timeout | correlate with VPN/Karing/network, DNS servers |
+| `Service Control Manager` 7023 | service failed at start | identify the service (e.g. MapsBroker) |
+| `Kernel-PnP` 219 | driver failed to load | check HID/USB peripherals |
+| `Windows Firewall` 2042 | access denied at boot | check rules/service, often noise |
+| `DistributedCOM` 10016 | DCOM access denied | inspect CLSID/APPID; usually noise unless it breaks an app |
+| `Application Error`/`Application Hang`/WER | app crashes | group by exe/dates; look for correlation |
+
+Group by `ProviderName + Id`, show count, first/last time, sample message (trim to ~200 chars). For user symptoms (disconnect, freeze, BSOD), search a ±10 minute window and correlate with Karing/launcher/game logs.
+
+Game logs: many games buffer logs and flush on exit; read after exit. Look for socket errors, disconnect/reconnect, proxy switching. Launcher logs: `Disconnected`, `ERROR_NETWORK_MODULE_SOCKET_CLOSED`, `Proxies detected`.
+
+## 6. M6 — disks and SMART
+
+Run `scripts/audit_disks.ps1` (elevated for SMART). Key points:
+- `Get-PhysicalDisk | Get-StorageReliabilityCounter`: Health, Wear, Temperature, PowerOnHours, Read/WriteErrorsTotal/Uncorrected;
+- `MSStorageDriver_FailurePredictData`: attributes 5 (Reallocated), 9 (PowerOnHours), 12, 194 (Temperature), 196, 197 (Pending), 198 (Uncorrectable), 199 (UDMA CRC);
+- HDD: attr199 (UDMA CRC) counts cable/port errors. If growing along with `disk 153`/`storahci 129`: replace SATA cable, check seating, try the same or another port; after replacement run a read-only test (4 GB or 10 min), compare attr199 before/after (delta must be 0) and confirm no new `disk 153`/`storahci 129`/WHEA;
+- NVMe/SSD: health/wear/temp, free space; do not move games to HDD.
+
+Never run write tests on disks; read-only test only with user consent.
+
+## 7. M7 — GPU, Afterburner, tuning
+
+```powershell
+# NVIDIA only (skip/alternative for AMD/Intel)
+nvidia-smi --query-gpu=name,clocks.gr,clocks.mem,power.draw,power.limit,temperature.gpu,fan.speed --format=csv,noheader,nounits
+# last 180 days: WHEA-Logger, nvlddmkm, Display 4101
+Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddDays(-180)} |
+  Where-Object { $_.ProviderName -match 'WHEA-Logger|nvlddmkm' -or $_.Id -eq 4101 }
+```
+
+For AMD/Intel use `Get-CimInstance Win32_VideoController`, vendor software/registry (values vary — `UNVERIFIED` if not confirmed). Afterburner/RTSS:
+- profiles `C:\Program Files (x86)\MSI Afterburner\Profiles\*.cfg`, `MSIAfterburner.cfg`;
+- read fan curve (temp:speed pairs), OC/undervolt (`CoreClkBoost`, `MemClkBoost`, limits, V/F curve); do not change without backup;
+- safety: MemClkBoost is a frequency offset without voltage increase; after change run a 10–15 minute VRAM stress test (OCCT VRAM/Memtest_vulkan); artifacts/errors/`WHEA`/TDR = rollback;
+- fans: change only on request (e.g. noise), close Afterburner/RTSS, save profile, verify RPM/temps;
+- values from another PC (e.g. 45:30, 55:36, 65:44, 74:52, 82:68, 90:100) are examples, never copy blindly.
+
+## 8. M8 — displays
+
+```powershell
+Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID
+Get-CimInstance Win32_DesktopMonitor | Select-Object Name,ScreenWidth,ScreenHeight
+Get-CimInstance Win32_VideoController | Select-Object Name,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate
+Get-ItemProperty 'HKCU:\Control Panel\Desktop\PerMonitorSettings\*' | Select-Object DpiValue
+# HDR/ACM: GraphicsDrivers/Configuration registry, DisplayConfig API (see display_check.ps1 pattern)
+```
+
+Check: all monitors active, native resolution/refresh, G-Sync/FreeSync, HDR/ACM as expected, primary monitor is the gaming one. Calibration only on request; any settings from an example are examples, not universal.
+
+## 9. M9 — installed programs and games (auto-detect)
+
+Run `scripts/audit_apps.ps1`. It reads:
+- registry uninstall keys (HKLM 64/32, HKCU): DisplayName, version, publisher, install location, size;
+- launchers: Steam, Epic, Battle.net, EA app/Origin, Ubisoft Connect, GOG Galaxy, HoYoPlay, Riot Client (paths + running processes);
+- Steam libraries via `libraryfolders.vdf` and `appmanifest_*.acf` (appid, name, path, size);
+- Epic manifests (`C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item`);
+- GOG and Ubisoft registry install keys;
+- `C:\XboxGames`;
+- generic game folders on fixed drives (`<drive>:\Games`, `<drive>:\Game`, `<drive>:\XboxGames`, `C:\Riot Games`) — lists subfolders, sample exes, markers (`.build.info`, `_retail_`, `Data`, `Content`, `Game`);
+- Start Menu shortcuts with targets/existence.
+
+Use the output to build the game/launcher list, check SSD vs HDD placement, and find broken shortcuts. If a platform is missing, inspect its own config or ask the user; mark unknown paths `UNVERIFIED`. Do not hardcode game names.
+
+## 10. M10 — network path, region, game connectivity
+
+- Check whether priority games are affected by a TUN/default route; in TUN mode even direct-outbound traffic depends on TUN.
+- Karing API `/connections`: search for game/launcher processes; `chains` should be `direct_out` for apps you routed direct; apps ignoring the system proxy will not appear.
+- Ping: `ping -n 10 <game IP>`; under TUN, ICMP may be answered locally (<1 ms) — verify the actual adapter/route.
+- Launcher logs: `Proxies detected`, `Disconnected`, socket errors. Game logs: after exit.
+- For disconnects: correlate time with Karing `service_core.log` (VPN endpoint/DNS errors), launcher logs, and System events; look for NIC/WHEA errors separately.
+
+## 11. M11 — LatencyMon / PresentMon / HWiNFO
+
+- LatencyMon: look for `C:\Program Files\LatencyMon\LatMon.exe`; check reports; if none — `UNVERIFIED`.
+- Baseline instructions: run LatencyMon as admin → Start, play 10–15 minutes normally; after Stop save report (Drivers/Processes/CPUs) to `_pc_audit\baseline_YYYYMMDD\`.
+- 1% low: PresentMon (CSV) or CapFrameX 10–15 min; compute from `MsBetweenPresents`/`FrameTime`: sort frame times, mean of worst 1% (and 0.1%), avg FPS, median, spikes >2× median.
+- HWiNFO: CSV logging (CPU/GPU temps, clocks, power, fans, load). Column layout depends on version — find by names, never hardcode indices.
+- Do not judge "better/worse" without before/after baseline; compare identical scenarios.
+
+## 12. M12 — clutter and cleanup (report only)
+
+Measure: `C:\Windows\LiveKernelReports`, `C:\Windows\Minidump`, `C:\Windows\MEMORY.DMP`, `C:\Windows\SoftwareDistribution\Download`, `%LOCALAPPDATA%\Temp`, `C:\Windows\Temp` (>7 days), Recycle Bin, old installers, duplicates in Downloads. Deletion is itemized with confirmation, to the Recycle Bin; user empties it. Do not touch personal documents/messengers.
