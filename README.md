@@ -1,90 +1,129 @@
 # pc-gaming-audit
 
-A universal ZCode skill (plus PowerShell scripts) for **auditing and optimizing a Windows gaming PC**.
+A universal ZCode skill (plus PowerShell scripts) for **auditing and optimizing a Windows gaming PC** — any hardware, any games, any launchers.
 
-It follows a strict two-stage workflow:
+Two-stage workflow:
 
-1. **Stage 1 — read-only audit.** Collects system/hardware, processes, startup, tasks, services, event logs, SMART/disk health, installed programs and games, network configuration, and (if installed) Karing/zapret state. Produces a compact report and a prioritized plan. Nothing is changed.
-2. **Stage 2 — approved fixes.** Runs only after explicit user permission, makes backups first, verifies every change, and provides rollback.
+1. **Stage 1 — read-only audit.** Detects hardware, installed games/apps, startup, services, tasks, event logs, SMART/disk health, network, and optional Karing/zapret. Produces a compact report and a prioritized plan. Changes nothing.
+2. **Stage 2 — approved fixes.** Runs only after explicit user permission, backs up everything to `_pc_audit/backup_YYYYMMDD/`, verifies each change, and provides rollback.
 
-The skill is intentionally **hardware- and game-agnostic**: it discovers the actual GPU/CPU/disks, installed launchers and games, and skips Karing/zapret steps entirely if those tools are not installed.
+No game titles, GPU vendors, drive layouts, or VPN tools are assumed. If Karing/zapret are not installed, their steps are skipped.
 
-## Features
+## Quick start (put the skill into a ZCode project)
 
-- **Read-only audit by default** with raw outputs saved to `_pc_audit/` and a compact Markdown report.
-- **Auto-detects installed programs and games**:
-  - Steam libraries (`libraryfolders.vdf`, `appmanifest_*.acf`), Epic manifests, GOG, Ubisoft, XboxGames;
-  - game folders on fixed drives (e.g. `D:\Games`, `F:\Games`), useful for Battle.net/HoYoPlay libraries without manifests;
-  - Windows uninstall registry entries and Start Menu shortcuts;
-  - launchers (Steam, Epic, Battle.net, EA, Ubisoft, GOG Galaxy, HoYoPlay, Riot Client).
-- **Hardware-agnostic diagnostics**: CPU/GPU vendor detection, desktop/laptop check, disk media type per drive (`SSD/NVMe`, `SSD/SATA`, `HDD/SATA`), power plan, HAGS/VBS/HVCI, displays.
-- **Event log analysis**: BSOD bugchecks, Kernel-Power 41, disk 153 / storahci 129, WHEA CPER parser, nvlddmkm/Display 4101, DNS-Client 1014, SCM/Firewall/DCOM/Application errors.
-- **SMART disk audit**: reliability counters, SMART attributes (5/197/198/199/194), optional read-only test comparing UDMA CRC (attr 199) before/after.
-- **Conditional Karing/zapret module**:
-  - if Karing is absent — skipped and recorded;
-  - if zapret is absent — skipped and recorded;
-  - if present: inspect TUN vs system proxy, optionally switch Karing from TUN to system proxy (`tun.enable=false`), add DIRECT routing rules for installed/requested apps (Steam, Battle.net/WoW, HoYoverse, YouTube via zapret), verify via `service_core.json` and `/connections`, back up and roll back;
-  - zapret: physical-adapter filter, loopback/TUN/VPN-endpoint exclusions, game-domain exclusions.
-- **Safety and privileges**:
-  - if the agent runs **elevated**, approved Stage 2 actions may run directly with backups;
-  - if **not elevated**, every admin-requiring action must be confirmed by the user and launched via UAC one action at a time; some data stays `UNVERIFIED` (SMART, Secure Boot, etc.);
-  - no game-file edits during play, no anti-cheat interference, no uninstallations without separate approval.
-- **Reporting**: stage 1 and stage 2 Markdown templates, "What I checked" and `UNVERIFIED` sections.
-- **No hardcoded game titles or hardware values** in the workflow; examples from the reference project are clearly marked as examples.
+Create a project folder, e.g. `C:\PC-Audit`, and place the repo at `.agents\skills\pc-gaming-audit` inside it.
 
-## Requirements
+### Option 1 — Git is installed
 
-- Windows 10/11, PowerShell 5.1+ (built-in).
-- ZCode (or another agent that can read `SKILL.md` and run PowerShell).
-- Administrator rights are optional for Stage 1 (some checks will be `UNVERIFIED`), required for many Stage 2 actions and SMART.
+PowerShell:
 
-## Install
+```powershell
+$proj = "$env:USERPROFILE\PC-Audit"
+New-Item -ItemType Directory -Path "$proj\.agents\skills" -Force | Out-Null
+git clone https://github.com/skraer007/pc-gaming-audit.git "$proj\.agents\skills\pc-gaming-audit"
 
-### As a ZCode skill
-
-Copy this folder to a project or user skills directory:
-
-```text
-<project>\.agents\skills\pc-gaming-audit\
-# or
-%USERPROFILE%\.agents\skills\pc-gaming-audit\
+# should print True
+Test-Path "$proj\.agents\skills\pc-gaming-audit\SKILL.md"
 ```
 
-Then ask ZCode, for example:
+Update later:
 
-> Use the `pc-gaming-audit` skill. Run a full audit, then optimize for gaming. Keep Steam and Battle.net direct without TUN if Karing is installed. Do not touch <protected apps>.
+```powershell
+git -C "$env:USERPROFILE\PC-Audit\.agents\skills\pc-gaming-audit" pull
+```
 
-### As a plain prompt
+### Option 2 — Git is not installed (download ZIP with PowerShell)
 
-Paste the contents of `SKILL.md` into the chat and describe your profile (games/priorities, protected apps, whether Stage 2 is allowed). The scripts in `scripts/` are optional helpers; without them the agent can use the commands in `references/01-audit-commands.md`.
+```powershell
+$proj = "$env:USERPROFILE\PC-Audit"
+$zip  = "$env:TEMP\pc-gaming-audit.zip"
+$tmp  = "$env:TEMP\pc-gaming-audit-extract"
 
-## Usage tips
+New-Item -ItemType Directory -Path "$proj\.agents\skills" -Force | Out-Null
+Invoke-WebRequest 'https://github.com/skraer007/pc-gaming-audit/archive/refs/heads/main.zip' -OutFile $zip
+Expand-Archive $zip $tmp -Force
+if (Test-Path "$proj\.agents\skills\pc-gaming-audit") {
+    Write-Host "Folder already exists - remove or rename it first, then repeat 'Move-Item'."
+} else {
+    Move-Item "$tmp\pc-gaming-audit-main" "$proj\.agents\skills\pc-gaming-audit"
+}
 
-In the first message, tell the agent:
+# should print True
+Test-Path "$proj\.agents\skills\pc-gaming-audit\SKILL.md"
+```
 
-- your games and priorities (or say "detect installed games and show me");
-- which apps are protected (must not be closed/changed);
-- whether Stage 2 is allowed or audit-only;
-- whether a game/launcher is running (during play: read-only only).
+Or manually: GitHub → **Code → Download ZIP** → extract → make sure the final path is
+`<project>\.agents\skills\pc-gaming-audit\SKILL.md` (not a double `pc-gaming-audit\pc-gaming-audit` nesting).
 
-The skill replies in the user's language. It writes raw data to `_pc_audit/` and keeps the chat report compact.
+### Option 3 — skill for all projects on the PC
+
+Put the folder in `%USERPROFILE%\.agents\skills\pc-gaming-audit` instead of a project's `.agents\skills`.
+
+### Open in ZCode
+
+Open the **project folder** (`C:\PC-Audit`, the parent of `.agents`) in ZCode — not the `pc-gaming-audit` folder itself. Start a new chat. If the skill is not detected, restart ZCode and verify the `SKILL.md` path.
+
+## Starter prompt (universal)
+
+Paste into a new ZCode chat:
+
+```text
+Use the pc-gaming-audit skill.
+
+First run a full read-only audit: detect my hardware and installed games/apps yourself and show me the lists.
+Do not assume I have Steam, Battle.net, Karing, or zapret — check what is actually installed and skip any missing modules.
+Protected apps: <list apps you do not want closed or changed, or "none">.
+Stage 2: <"not allowed yet — show me the plan first" or "allowed after I approve the plan">.
+If any game or launcher is running, do read-only checks only.
+
+Reply in <your language>.
+```
+
+Русский вариант:
+
+```text
+Используй скилл pc-gaming-audit.
+
+Сначала сделай полный аудит в режиме только чтения: железо и установленные игры/программы определи сам и покажи списки.
+Не предполагай, что у меня есть Steam, Battle.net, Karing или zapret — проверь, что реально установлено, и пропускай отсутствующие модули.
+Защищённые приложения: <перечисли, что нельзя закрывать и менять, или «нет»>.
+Этап 2: <«пока нельзя — сначала покажи план» или «можно после согласования плана»>.
+Если сейчас запущена игра или лаунчер — выполняй только чтение.
+
+Отвечай на русском.
+```
+
+### Administrator rights
+
+- Run ZCode **as administrator** if you want approved Stage 2 actions to run without separate UAC prompts (backups are still made).
+- Run ZCode normally if you prefer maximum control: the skill must ask you to confirm **every** action that needs administrator rights and launch it via UAC one at a time. Some audit data (SMART, Secure Boot, etc.) will be `UNVERIFIED`.
+
+## What it checks
+
+- **Hardware:** desktop/laptop, CPU vendor/model/cores, board/BIOS, RAM modules/speed, GPU(s)/drivers/vendors, physical disks and media types, drive mapping, displays, network adapters, power/battery.
+- **Installed software and games:** launchers, Steam/Epic/GOG/Ubisoft/Riot/EA game folders, XboxGames, registry uninstall entries, Start Menu shortcuts. Any game (Valorant, Apex, Dota, single-player, etc.) without hardcoded lists.
+- **Windows state:** processes, startup (Run/RunOnce/StartupApproved), scheduled tasks, services/drivers, power plan, HAGS/VBS/HVCI, Secure Boot, network routes/DNS/proxy.
+- **Events and health:** BSOD bugchecks, Kernel-Power, disk 153 / storahci 129, WHEA CPER parser, nvlddmkm/TDR, DNS-Client, SCM/Firewall/DCOM/Application errors, SMART attributes, optional read-only attr199 test.
+- **Performance baseline:** LatencyMon / PresentMon / HWiNFO guidance, 1% low frame-time math.
+- **Optional Karing/zapret:** only when installed. Inspect TUN vs system proxy, optionally switch Karing to system proxy, add generic DIRECT rules for user-selected apps/games (or optional presets), verify via `service_core.json` and `/connections`; zapret filter/exclusion checks.
 
 ## Repository structure
 
 ```text
 pc-gaming-audit/
 ├── SKILL.md                     # main skill / prompt
-├── README.md                    # this file
-├── README.ru.md                 # Russian usage notes
-├── LICENSE                      # added when publishing
+├── README.md                    # English quick start
+├── README.ru.md                 # Russian quick start
+├── LICENSE                      # MIT
 ├── references/
-│   ├── 01-audit-commands.md     # commands and interpretation (M1–M12)
-│   ├── 02-karing-zapret.md      # Karing/zapret detailed guide
-│   ├── 03-stage2-fixes.md       # fix patterns and safety
+│   ├── 01-audit-commands.md     # commands and interpretation
+│   ├── 02-karing-zapret.md      # Karing/zapret guide + generic direct rules
+│   ├── 03-stage2-fixes.md       # fix patterns and safety rules
 │   └── 04-report-template.md    # report templates
 └── scripts/
     ├── collect_audit.ps1        # system/processes/startup/tasks/services/events
-    ├── audit_apps.ps1           # launchers, games, installed programs, shortcuts
+    ├── audit_hardware.ps1       # compact vendor-neutral hardware summary
+    ├── audit_apps.ps1           # launchers, games, programs, shortcuts
     ├── audit_events.ps1         # deep event log analysis
     ├── audit_minidumps.ps1      # dumps/WER + bugcheck parsing
     ├── audit_whea.ps1           # WHEA CPER parser + nvlddmkm events
@@ -93,15 +132,16 @@ pc-gaming-audit/
     ├── karing_common.ps1        # shared Karing helpers
     ├── karing_backup.ps1        # Karing/proxy/state backup
     ├── karing_switch_proxy.ps1  # TUN → system proxy with backup/rollback
-    └── karing_add_direct.ps1    # conditional DIRECT rules (auto-detect apps)
+    └── karing_add_direct.ps1    # generic DIRECT rules (+ optional presets)
 ```
 
-## Important limitations
+## Requirements and limits
 
-- Read-only checks may be limited without administrator rights: SMART attributes, Secure Boot, some services/tasks and event logs will be marked `UNVERIFIED`.
+- Windows 10/11, PowerShell 5.1+ (built-in).
+- No installation of Karing/zapret/games is performed.
 - BIOS-level settings (XMP/EXPO, FCLK, Resizable BAR, PBO/CPPC, AGESA) are usually not readable from Windows and are reported as `UNVERIFIED`.
-- Karing versions/config layouts and task names differ; the skill discovers paths/ports/tasks dynamically. Some launcher behaviors (e.g. Battle.net using the system proxy) are environment-dependent and verified only when actually observed.
-- The scripts never install, uninstall, or modify game files. Stage 2 only acts on explicit approval.
+- Without admin rights some audit data and most Stage 2 actions require per-action user confirmation.
+- Raw data is written to `_pc_audit/`; the chat report stays compact.
 
 ## License
 

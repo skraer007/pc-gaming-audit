@@ -1,11 +1,17 @@
 param(
     [string]$KaringDir = '',
     [string]$Apps = 'Auto',
+    [string]$AppName = '',
+    [string[]]$Domains = @(),
+    [string[]]$Processes = @(),
     [switch]$Apply,
     [switch]$AllowRunning,
     [switch]$Restart
 )
-# Adds DIRECT routing groups for loopback, WoW/Battle.net, HoYoverse, YouTube and Steam.
+# Adds DIRECT routing groups to Karing.
+# Generic: use -AppName "Valorant" -Processes "VALORANT-Win64-Shipping.exe" -Domains "riotgames.com"
+# (or -Apps None to skip built-in presets). Optional presets: Loopback, Steam, BattleNet, HoYo, YouTube.
+# -Apps Auto detects installed presets and adds only those.
 # Default is a dry run. With -Apply it writes configs and makes a backup first.
 # Karing must be stopped while applying (otherwise it may overwrite the files).
 $ErrorActionPreference = 'Stop'
@@ -45,7 +51,7 @@ if (Test-Path -LiteralPath $corePath) {
 $allGroups = @(
     [pscustomobject][ordered]@{
         groupid = 'custom'
-        name = 'Local loopback (TgWsProxy)'
+        name = 'Local loopback'
         type = ''
         or = $true
         domain_suffix = @('localhost')
@@ -105,6 +111,26 @@ $allGroups = @(
     }
 )
 
+$customGroupName = ''
+if ($AppName) {
+    $dClean = @($Domains | Where-Object { $_ -and ([string]$_).Trim() })
+    $pClean = @($Processes | Where-Object { $_ -and ([string]$_).Trim() })
+    if ($dClean.Count -eq 0 -and $pClean.Count -eq 0) {
+        throw 'With -AppName, pass at least -Domains or -Processes.'
+    }
+    $customGroupName = $AppName.Trim()
+    if ($customGroupName -notmatch '(?i)DIRECT$') { $customGroupName = $customGroupName + ' DIRECT' }
+    $cg = [pscustomobject][ordered]@{
+        groupid = 'custom'
+        name = $customGroupName
+        type = ''
+        or = $true
+        domain_suffix = $dClean
+        process_name = $pClean
+    }
+    $allGroups = @($allGroups) + $cg
+}
+
 function Test-UninstallMatch([string]$pattern) {
     foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')) {
         if (-not (Test-Path -LiteralPath $root)) { continue }
@@ -127,6 +153,7 @@ function Test-ZapretInstalled {
 $tokens = @($Apps -split '[,;\s]+' | Where-Object { $_ } | ForEach-Object { $_.Trim().ToLowerInvariant() })
 $auto = ($tokens.Count -eq 0) -or ($tokens -contains 'auto')
 $want = @{}
+if ($customGroupName) { $want['custom'] = $true }
 if ($tokens -contains 'all') {
     $want['steam'] = $true; $want['battlenet'] = $true; $want['hoyo'] = $true; $want['youtube'] = $true; $want['loopback'] = $true
 }
@@ -152,17 +179,21 @@ $selectedGroups = @()
 $skippedNames = @()
 foreach ($g in $allGroups) {
     $key = ''
-    switch -Wildcard ([string]$g.name) {
-        'Local loopback*' { $key = 'loopback' }
-        'WoW / Battle.net*' { $key = 'battlenet' }
-        'HoYoverse*' { $key = 'hoyo' }
-        'YouTube*' { $key = 'youtube' }
-        'Steam*' { $key = 'steam' }
+    if ($customGroupName -and ([string]$g.name -eq $customGroupName)) {
+        $key = 'custom'
+    } else {
+        switch -Wildcard ([string]$g.name) {
+            'Local loopback*' { $key = 'loopback' }
+            'WoW / Battle.net*' { $key = 'battlenet' }
+            'HoYoverse*' { $key = 'hoyo' }
+            'YouTube*' { $key = 'youtube' }
+            'Steam*' { $key = 'steam' }
+        }
     }
     if ($key -and $want[$key]) { $selectedGroups += $g } else { $skippedNames += [string]$g.name }
 }
 
-Write-Output ('apps_mode=' + $Apps + ' selected=' + (($selectedGroups | ForEach-Object { $_.name }) -join ' | ') + ' skipped=' + ($skippedNames -join ' | '))
+Write-Output ('apps_mode=' + $Apps + ' custom=' + $customGroupName + ' selected=' + (($selectedGroups | ForEach-Object { $_.name }) -join ' | ') + ' skipped=' + ($skippedNames -join ' | '))
 if ($selectedGroups.Count -eq 0) {
     Write-Output 'No direct groups selected/detected; nothing to change.'
     exit 0
@@ -172,7 +203,9 @@ $groups = New-Object System.Collections.ArrayList
 foreach ($g in @($custom.groups)) { [void]$groups.Add($g) }
 foreach ($ng in $selectedGroups) {
     for ($i = $groups.Count - 1; $i -ge 0; $i--) {
-        if ([string]$groups[$i].name -eq [string]$ng.name) { $groups.RemoveAt($i) }
+        $gn = [string]$groups[$i].name
+        if ($gn -eq [string]$ng.name) { $groups.RemoveAt($i); continue }
+        if (([string]$ng.name -eq 'Local loopback') -and ($gn -match '^Local loopback')) { $groups.RemoveAt($i) }
     }
 }
 $discordIdx = -1
@@ -190,7 +223,9 @@ $diversion = New-Object System.Collections.ArrayList
 foreach ($d in @($su.diversion_group)) { [void]$diversion.Add($d) }
 foreach ($ng in $selectedGroups) {
     for ($i = $diversion.Count - 1; $i -ge 0; $i--) {
-        if ([string]$diversion[$i].diversion_name -eq [string]$ng.name) { $diversion.RemoveAt($i) }
+        $dn = [string]$diversion[$i].diversion_name
+        if ($dn -eq [string]$ng.name) { $diversion.RemoveAt($i); continue }
+        if (([string]$ng.name -eq 'Local loopback') -and ($dn -match '^Local loopback')) { $diversion.RemoveAt($i) }
     }
     [void]$diversion.Add([pscustomobject][ordered]@{
         diversion_groupid = 'custom'

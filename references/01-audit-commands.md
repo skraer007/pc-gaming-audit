@@ -8,6 +8,7 @@ If a command is unavailable or access is denied, write `UNVERIFIED` and the reas
 | File | Contents |
 |---|---|
 | `system.json` | OS, CPU, board, BIOS, GPU, RAM, disks, volumes, power, Game Mode, HAGS, VBS/HVCI, Secure Boot, adapters, IP, DNS, routes |
+| `hardware_summary.txt` | compact vendor-neutral hardware summary from `audit_hardware.ps1` |
 | `processes.csv` | process snapshot: CPU% (delta), RAM, IO, path, signature |
 | `autostart.json` | Run/RunOnce, StartupApproved, Startup folders, Win32_StartupCommand |
 | `tasks.json` | non-Microsoft tasks: triggers, actions, run level, last result |
@@ -182,14 +183,14 @@ Check: all monitors active, native resolution/refresh, G-Sync/FreeSync, HDR/ACM 
 
 ## 9. M9 — installed programs and games (auto-detect)
 
-Run `scripts/audit_apps.ps1`. It reads:
+Run `scripts/audit_apps.ps1` (and `scripts/audit_hardware.ps1` for the hardware summary). It reads:
 - registry uninstall keys (HKLM 64/32, HKCU): DisplayName, version, publisher, install location, size;
 - launchers: Steam, Epic, Battle.net, EA app/Origin, Ubisoft Connect, GOG Galaxy, HoYoPlay, Riot Client (paths + running processes);
 - Steam libraries via `libraryfolders.vdf` and `appmanifest_*.acf` (appid, name, path, size);
 - Epic manifests (`C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item`);
 - GOG and Ubisoft registry install keys;
 - `C:\XboxGames`;
-- generic game folders on fixed drives (`<drive>:\Games`, `<drive>:\Game`, `<drive>:\XboxGames`, `C:\Riot Games`) — lists subfolders, sample exes, markers (`.build.info`, `_retail_`, `Data`, `Content`, `Game`);
+- generic game folders on fixed drives (`<drive>:\Games`, `Game`, `XboxGames`, `Riot Games`, `Epic Games`, `GOG Games`, `EA Games`, `Ubisoft`, `SteamLibrary\steamapps\common`) — lists subfolders, sample exes, markers (`.build.info`, `_retail_`, `Data`, `Content`, `Game`);
 - Start Menu shortcuts with targets/existence.
 
 Use the output to build the game/launcher list, check SSD vs HDD placement, and find broken shortcuts. If a platform is missing, inspect its own config or ask the user; mark unknown paths `UNVERIFIED`. Do not hardcode game names.

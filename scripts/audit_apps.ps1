@@ -81,7 +81,8 @@ $launcherCandidates = @(
     @{ Name = 'Ubisoft Connect'; Path = 'C:\Program Files (x86)\Ubisoft\Ubisoft Game Launcher\UbisoftConnect.exe' },
     @{ Name = 'GOG Galaxy'; Path = 'C:\Program Files (x86)\GOG Galaxy\GalaxyClient.exe' },
     @{ Name = 'HoYoPlay'; Path = 'C:\Program Files\HoYoPlay\launcher.exe' },
-    @{ Name = 'Riot Client'; Path = 'C:\Riot Games\Riot Client\RiotClientServices.exe' }
+    @{ Name = 'Riot Client'; Path = 'C:\Riot Games\Riot Client\RiotClientServices.exe' },
+    @{ Name = 'Riot Client'; Path = 'C:\Program Files\Riot Games\Riot Client\RiotClientServices.exe' }
 )
 $seenLauncherPaths = @{}
 foreach ($c in $launcherCandidates) {
@@ -232,12 +233,13 @@ function Add-GameFolder([string]$path) {
 $gameRoots = New-Object 'System.Collections.Generic.List[string]'
 foreach ($vol in @(Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -and [string]$_.DriveType -eq 'Fixed' })) {
     $drv = ([string]$vol.DriveLetter) + ':\'
-    foreach ($sub in @('Games', 'Game', 'XboxGames')) {
+    foreach ($sub in @('Games', 'Game', 'XboxGames', 'Riot Games', 'Epic Games', 'GOG Games', 'EA Games', 'Ubisoft')) {
         $cand = Join-Path $drv $sub
         if (Test-Path -LiteralPath $cand) { $gameRoots.Add($cand) }
     }
+    $steamCommon = Join-Path $drv 'SteamLibrary\steamapps\common'
+    if (Test-Path -LiteralPath $steamCommon) { $gameRoots.Add($steamCommon) }
 }
-foreach ($cand in @('C:\Riot Games')) { if (Test-Path -LiteralPath $cand) { $gameRoots.Add($cand) } }
 foreach ($root in @($gameRoots | Select-Object -Unique)) {
     Add-GameFolder $root
     foreach ($d in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue)) {

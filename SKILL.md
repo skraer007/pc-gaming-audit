@@ -1,6 +1,6 @@
 ---
 name: pc-gaming-audit
-description: Universal read-only audit and staged optimization of a Windows gaming PC (processes, startup, services, tasks, event logs, SMART/disks, power, GPU/display, Karing/zapret, direct routing for installed game launchers such as Steam and Battle.net). Use when the user asks for a full PC audit, full diagnostics, gaming optimization, stutter/1% low analysis, Windows event log review, Karing/zapret check, "Steam/Battle.net direct without TUN", or "check my PC settings".
+description: Universal read-only audit and staged optimization of a Windows gaming PC (hardware analysis, processes, startup, services, tasks, event logs, SMART/disks, power, GPU/display, optional Karing/zapret, direct routing for user-selected apps/games). Use when the user asks for a full PC audit, full diagnostics, gaming optimization, stutter/1% low analysis, Windows event log review, Karing/zapret check, routing a specific game or app direct without TUN, or "check my PC settings".
 ---
 
 # Universal PC Audit & Gaming Optimization (Windows)
@@ -62,6 +62,7 @@ Run the scripts if present (adjust path if the skill is installed globally):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/pc-gaming-audit/scripts/collect_audit.ps1 -OutDir .\_pc_audit
+powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/pc-gaming-audit/scripts/audit_hardware.ps1 -OutDir .\_pc_audit
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/pc-gaming-audit/scripts/audit_apps.ps1 -OutDir .\_pc_audit
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/pc-gaming-audit/scripts/audit_events.ps1 -OutDir .\_pc_audit
 powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/pc-gaming-audit/scripts/audit_minidumps.ps1 -OutDir .\_pc_audit
@@ -73,7 +74,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .agents/skills/pc-gaming-aud
 If a script is missing, use the equivalent commands from `references/01-audit-commands.md`. Cover all modules:
 
 **M1. System, hardware, power, security.**
-OS build, CPU (vendor/model), motherboard, BIOS version/date, GPU(s) and driver, RAM modules/speed, disks/volumes, pagefile, active power scheme and key settings (`powercfg /q`), Game Mode, HAGS, VBS/HVCI, Secure Boot, network adapters/IP/DNS/routes. Distinguish desktop vs laptop (`Win32_Battery`, `Win32_ComputerSystem.PCSystemType`), detect dGPU/iGPU if laptop. BIOS-only settings (XMP/EXPO, FCLK 1:1, Resizable BAR, CPPC/PBO, AGESA) are usually not readable from Windows — `UNVERIFIED` unless confirmed.
+Run `audit_hardware.ps1` for a compact vendor-neutral summary (OS, desktop/laptop, CPU vendor/model/cores, board/BIOS, RAM modules/speed, GPU(s) + drivers + modes, physical disks/media types and drive letters, displays, network adapters, power scheme, battery). Then check pagefile, active power scheme details (`powercfg /q`), Game Mode, HAGS, VBS/HVCI, Secure Boot, IP/DNS/routes. Distinguish desktop vs laptop; detect dGPU/iGPU on laptops. BIOS-only settings (XMP/EXPO, FCLK 1:1, Resizable BAR, CPPC/PBO, AGESA) are usually not readable from Windows — `UNVERIFIED` unless confirmed. Never assume a vendor or hardware tier: build recommendations from what was detected.
 
 **M2. Processes.**
 Sample 6–10 seconds using CPU-time delta: CPU %, Working Set/Private, IO read/write, path, company, signature. Separate audit artifacts (the agent, PowerShell, Task Manager) from real background load. Flag games/anti-cheat if running.
@@ -98,7 +99,7 @@ WHEA/TDR/nvlddmkm for 180 days; vendor-appropriate monitoring (NVIDIA `nvidia-sm
 Models, resolution/refresh rate, HDR/ACM, G-Sync/FreeSync, scaling, connection. Calibration only on request; any settings from an example are examples, not universal values.
 
 **M9. Installed programs and games (auto-detect).**
-Run `audit_apps.ps1`. It reports launchers, game libraries (Steam/Epic/GOG/Ubisoft/Xbox), game folders on fixed drives, registry-uninstall programs, and Start Menu shortcuts. Do not rely on a hardcoded game list. Use the output to:
+Run `audit_apps.ps1`. It reports launchers (Steam, Epic, Battle.net, EA, Ubisoft, GOG, HoYoPlay, Riot), game libraries (Steam/Epic/GOG/Ubisoft/Xbox), game folders on fixed drives (including `Riot Games`, `Epic Games`, `GOG Games`, `EA Games`, `Ubisoft`), registry-uninstall programs, and Start Menu shortcuts. Do not rely on a hardcoded game list. Use the output to:
 - list detected launchers and game candidates;
 - confirm with the user which games are priorities and which apps are protected;
 - check where games are installed (NVMe/SSD vs HDD) and flag HDD installs;
@@ -179,21 +180,27 @@ Manual order:
 6. Verify: no `"type":"tun"`/`tun_in` in `service_core.json`; no TUN adapter; default route via a physical NIC; DNS via router/DHCP; `ProxyEnable=1`, `ProxyServer=127.0.0.1:<mixed_port>`; ports listening; `curl` through proxy and direct returns HTTP 204; API responds.
 7. On failure: stop Karing, restore `karing_setting.json` from backup, delete `service_core.json`, start Karing, verify.
 
-### 5.3. DIRECT rules (for installed/requested apps)
+### 5.3. DIRECT rules (optional; only for user-selected apps/games)
 
-Script: `scripts/karing_add_direct.ps1`. Default is dry-run. `-Apply` writes (Karing must be stopped); `-Apply -Restart` stops Karing, writes, starts and verifies; backup is automatic. By default `-Apps Auto` detects installed Steam, Battle.net, HoYoverse and zapret (for YouTube) and adds only those groups (plus loopback). Override with `-Apps Steam,BattleNet,HoYo,YouTube,Loopback` or `-Apps All`.
+Do this only if the user asks to route specific games/apps direct (or accepts the proposed list). Never assume Steam/Battle.net/WoW — the user may play only Valorant, Apex, Dota, a single-player game, etc.
 
-Edit only while Karing is stopped. Structure: in `karing_routing_group.json` add/replace groups in `items[groupid=custom].groups` **before** proxy rules (after Discord if present); in `karing_subscribe_use.json` add each group to `diversion_group` with `diversion_groupid:"custom"`, `diversion_name:"<name>"`, `server_groupid:"direct"`, `server_name:"direct_out"`, `dns_servers:[]`. Generated rules appear as `<name>[Свой вариант]` with `outbound=direct_out`.
+**Universal workflow:**
+1. Identify target process names and domains: `audit_apps.ps1` + running processes + Karing API `/connections` (`metadata.processPath`, `metadata.host`, `chains`, `rule`). If the app is already `direct_out`, no rule is needed; if it goes through the VPN node (`final`/`currentSelected`) and the user wants direct, add a rule.
+2. Generic command:
+   ```powershell
+   # dry-run first, then add -Apply -Restart
+   karing_add_direct.ps1 -Apps None -AppName "Valorant" `
+     -Processes "VALORANT-Win64-Shipping.exe,RiotClientServices.exe" `
+     -Domains "riotgames.com,valorant.com"
+   ```
+   Group name becomes `<AppName> DIRECT`. Use domains from the app's own connections/config when known; process names alone are often sufficient for Karing process matching.
+3. Optional presets: `-Apps Auto` adds only presets detected on the PC (Local loopback, Steam, Battle.net/WoW, HoYoverse, YouTube if zapret is present); explicit `-Apps Steam,BattleNet,HoYo,YouTube,Loopback` or `-Apps All` forces built-ins. `-Apps None` skips presets (use with `-AppName`). The exact preset domain/process lists are in `references/02-karing-zapret.md`; they are optional examples, not assumptions.
 
-Group contents used by the script (only added when the app is detected or requested):
+Script: `scripts/karing_add_direct.ps1`. Default is dry-run. `-Apply` writes (Karing must be stopped); `-Apply -Restart` stops Karing, writes, starts and verifies; backup is automatic. Edit only while Karing is stopped.
 
-- **Local loopback (TgWsProxy)** — `localhost`, `127.0.0.0/8` (keeps local proxies off the tunnel).
-- **WoW / Battle.net DIRECT** — domains `battle.net, battlenet.com.cn, blizzard.com, blizzardgames.cn, blizzard.net, blzstatic.net, hstatic.net, bnetcdn.com`; processes `Wow.exe, WowClassic.exe, WowVoiceProxy.exe, Battle.net.exe, Battle.net Launcher.exe, BlizzardBrowser.exe, BlizzardError.exe, Agent.exe`.
-- **HoYoverse DIRECT** — domains `hoyoverse.com, hoyolab.com, mihoyo.com, miyoushe.com, yuanshen.com, genshin.com, hk4e.com, hkrpg.com, nap.com`; processes `GenshinImpact.exe, YuanShen.exe, StarRail.exe, ZenlessZoneZero.exe, useless_sys_global.exe, HoYoPlay.exe, HYP.exe, HYPHelper.exe, HYUpdater.exe`.
-- **YouTube via zapret DIRECT** — YouTube/Google-video domains (`youtube.com, youtu.be, youtube-nocookie.com, youtubekids.com, youtube.googleapis.com, youtubei.googleapis.com, youtubeembeddedplayer.googleapis.com, youtube-ui.l.google.com, wide-youtube.l.google.com, yt-video-upload.l.google.com, ytimg.com, ytimg.l.google.com, yt3.ggpht.com, yt4.ggpht.com, yt3.googleusercontent.com, googlevideo.com, jnn-pa.googleapis.com, play.google.com, fonts.googleapis.com, www.gstatic.com, google.ru`), placed before the Google rule.
-- **Steam DIRECT** — domains `steampowered.com, steamcommunity.com, steamstatic.com, steamcontent.com, steamusercontent.com, steamgames.com, steam-chat.com, steamserver.net, steamcdn-a.akamaihd.net, steamstore-a.akamaihd.net, steamvideo-a.akamaihd.net, steamuserimages-a.akamaihd.net, steamcommunity-a.akamaihd.net, valvesoftware.com, valve.net, s.team`; processes `steam.exe, steamwebhelper.exe, steamservice.exe, steamerrorreporter.exe, steamerrorreporter64.exe, gameoverlayui.exe, streaming_client.exe`.
+Structure: in `karing_routing_group.json` add/replace groups in `items[groupid=custom].groups` **before** proxy rules (after Discord if present); in `karing_subscribe_use.json` add each group to `diversion_group` with `diversion_groupid:"custom"`, `diversion_name:"<name>"`, `server_groupid:"direct"`, `server_name:"direct_out"`, `dns_servers:[]`. Generated rules appear as `<name>[Свой вариант]` (localized suffix) with `outbound=direct_out`.
 
-Verify after start: rules `*DIRECT[...]` have `outbound=direct_out`; `tun_in` absent; API `/connections` shows installed target apps (Steam/Battle.net) with `chains=direct_out`; games that ignore the system proxy (e.g. Wow.exe) simply do not appear in `/connections`; `curl` through the proxy to `https://api.steampowered.com/ISteamWebAPIUtil/GetServerInfo/v1/` returns 200 if Steam is present.
+Verify after start: rules `*DIRECT[...]` have `outbound=direct_out`; `tun_in` absent; API `/connections` shows the target app with `chains=direct_out` (apps that ignore the system proxy simply do not appear there); connectivity test for the app/game works; no new errors in `service_core.log`.
 
 ### 5.4. zapret (only if installed)
 
@@ -239,7 +246,8 @@ Final message format: **Summary → Findings → What I changed (if Stage 2) →
 - `references/03-stage2-fixes.md` — fix patterns and safety rules (startup, services, shortcuts, cleanup, HDD, Afterburner/OC, power, monitor).
 - `references/04-report-template.md` — stage 1/2 report templates and wording.
 - `scripts/collect_audit.ps1` — system/processes/startup/tasks/services/Karing/zapret/events collector.
-- `scripts/audit_apps.ps1` — installed launchers, games (Steam/Epic/GOG/Ubisoft/Xbox/game folders), programs, shortcuts.
+- `scripts/audit_hardware.ps1` — compact vendor-neutral hardware summary (CPU/GPU/RAM/disks/displays/network).
+- `scripts/audit_apps.ps1` — installed launchers, game libraries/game folders (Steam/Epic/GOG/Ubisoft/Riot/EA/Xbox), programs, shortcuts.
 - `scripts/audit_events.ps1` — deep event log analysis (BSOD, WHEA, disk153, DCOM, Application).
 - `scripts/audit_minidumps.ps1` — dump/WER listing and minidump bugcheck parsing.
 - `scripts/audit_whea.ps1` — WHEA-Logger CPER parser and nvlddmkm events.

@@ -166,17 +166,21 @@ if ($secret) {
         $conns = Invoke-RestMethod -Uri ($base + '/connections') -Headers $headers -TimeoutSec 5
         $list = @($conns.connections)
         W ('  /connections total=' + $list.Count)
-        $shown = 0
+        $byChain = @{}
         foreach ($c in $list) {
-            $pp = [string]$c.metadata.processPath
-            $hostName = [string]$c.metadata.host
-            $tag = ($pp + ' ' + $hostName)
-            if ($tag -match '(?i)steam|battle|wow|blizzard|hoyo|miHoYo|genshin|starrail|zenless|agent\.exe') {
-                W ('    ' + $pp + ' -> ' + $hostName + ' | chains=' + (@($c.chains) -join '>') + ' | rule=' + [string]$c.rule)
-                $shown++
-                if ($shown -ge 30) { break }
-            }
+            $ch = (@($c.chains) -join '>')
+            if (-not $byChain.ContainsKey($ch)) { $byChain[$ch] = 0 }
+            $byChain[$ch]++
         }
+        foreach ($k in ($byChain.Keys | Sort-Object { $byChain[$_] } -Descending)) {
+            W ('  chain ' + $k + ': ' + $byChain[$k] + ' connections')
+        }
+        $shown = 0
+        foreach ($c in @($list | Select-Object -First 40)) {
+            W ('    ' + [string]$c.metadata.processPath + ' -> ' + [string]$c.metadata.host + ' | chains=' + (@($c.chains) -join '>') + ' | rule=' + [string]$c.rule)
+            $shown++
+        }
+        if ($list.Count -gt $shown) { W ('    ... ' + ($list.Count - $shown) + ' more connections') }
     } catch { W ('  /connections error: ' + $_.Exception.Message) }
 }
 

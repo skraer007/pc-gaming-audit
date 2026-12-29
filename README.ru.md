@@ -1,48 +1,74 @@
 # pc-gaming-audit (RU)
 
-Универсальный ZCode-скилл для аудита и оптимизации игрового ПК на Windows.
+Универсальный ZCode-скилл для аудита и оптимизации игрового ПК на Windows: любое железо, любые игры, любые лаунчеры. Привязки к Steam/Battle.net/WoW нет; Karing/zapret проверяются только если установлены.
 
-## Что делает
+1. **Этап 1 — только чтение:** железо, установленные игры/программы, процессы, автозапуск, задачи, службы, журналы событий, SMART/диски, сеть, при наличии — Karing/zapret. Всё в `_pc_audit/`, в чат — краткий отчёт.
+2. **Этап 2 — только после явного разрешения:** бэкап в `_pc_audit/backup_YYYYMMDD/`, проверка и откат.
 
-1. **Этап 1 — только чтение:** система/железо, процессы, автозапуск, задачи, службы, журналы событий, SMART/диски, установленные программы и игры, сеть, при наличии — Karing/zapret. Всё складывает в `_pc_audit/`, в чат — краткий отчёт.
-2. **Этап 2 — исправления только после явного разрешения**, с бэкапом в `_pc_audit/backup_YYYYMMDD/`, проверкой и откатом.
+## Быстрый старт
 
-## Универсальность
+Создайте папку проекта, например `C:\PC-Audit`, и положите репозиторий в `.agents\skills\pc-gaming-audit`.
 
-- **Игры не захардкожены:** `audit_apps.ps1` находит лаунчеры (Steam, Epic, Battle.net, EA, Ubisoft, GOG, HoYoPlay, Riot), библиотеки Steam/Epic/GOG/Ubisoft/Xbox, папки игр на дисках, установленные программы и ярлыки. Приоритетные игры подтверждаются пользователем.
-- **Железо любое:** определяется CPU/GPU/диски/мониторы/ноутбук-или-ПК; примеры из исходного проекта помечены как примеры, их нельзя копировать вслепую.
-- **Karing и zapret — условно:** если Karing не найден, его шаги пропускаются; если нет zapret — пропускаются его шаги; ничего не устанавливается.
-- **Права администратора:** если агент запущен от админа — разрешённые действия этапа 2 выполняются с бэкапом; если нет — каждое действие, требующее прав администратора, сначала подтверждается пользователем и запускается через UAC по одному. Часть данных (SMART, Secure Boot и т.п.) без админа будет `UNVERIFIED`.
+### Если есть Git
 
-## Установка
-
-Скопировать папку в проект:
-
-```text
-<проект>\.agents\skills\pc-gaming-audit\
+```powershell
+$proj = "$env:USERPROFILE\PC-Audit"
+New-Item -ItemType Directory -Path "$proj\.agents\skills" -Force | Out-Null
+git clone https://github.com/skraer007/pc-gaming-audit.git "$proj\.agents\skills\pc-gaming-audit"
+Test-Path "$proj\.agents\skills\pc-gaming-audit\SKILL.md"   # True
 ```
 
-или глобально:
+Обновление: `git -C "$env:USERPROFILE\PC-Audit\.agents\skills\pc-gaming-audit" pull`.
 
-```text
-%USERPROFILE%\.agents\skills\pc-gaming-audit\
+### Если Git нет (скачать ZIP через PowerShell)
+
+```powershell
+$proj = "$env:USERPROFILE\PC-Audit"
+$zip  = "$env:TEMP\pc-gaming-audit.zip"
+$tmp  = "$env:TEMP\pc-gaming-audit-extract"
+
+New-Item -ItemType Directory -Path "$proj\.agents\skills" -Force | Out-Null
+Invoke-WebRequest 'https://github.com/skraer007/pc-gaming-audit/archive/refs/heads/main.zip' -OutFile $zip
+Expand-Archive $zip $tmp -Force
+if (Test-Path "$proj\.agents\skills\pc-gaming-audit") {
+    Write-Host "Папка уже есть - удалите или переименуйте её и повторите Move-Item."
+} else {
+    Move-Item "$tmp\pc-gaming-audit-main" "$proj\.agents\skills\pc-gaming-audit"
+}
+Test-Path "$proj\.agents\skills\pc-gaming-audit\SKILL.md"   # True
 ```
 
-И написать в ZCode, например:
+Вручную: GitHub → **Code → Download ZIP** → распаковать так, чтобы было
+`<проект>\.agents\skills\pc-gaming-audit\SKILL.md` (без двойной вложенности).
 
-> Используй скилл pc-gaming-audit. Сделай полный аудит ПК, затем оптимизируй под игры. Если есть Karing — Steam и Battle.net должны идти напрямую без TUN. Игры: <список>. Не трогать: <список приложений>.
+Можно поставить скилл глобально: `%USERPROFILE%\.agents\skills\pc-gaming-audit`.
 
-Можно также вставить содержимое `SKILL.md` как обычный промт.
+Затем откройте в ZCode **папку проекта** (`C:\PC-Audit`, родителя `.agents`), а не саму `pc-gaming-audit`. Если скилл не виден — перезапустите ZCode.
 
-## Важно
+## Стартовый промт
 
-- В первом сообщении укажите игры/приоритеты, защищённые приложения и разрешён ли этап 2 (или только аудит).
-- Во время игры — только чтение, без изменения сети и файлов игр.
-- Сырые выгрузки — в `_pc_audit/`; в чат — короткий отчёт с разделом «Что проверил» и `UNVERIFIED`.
+```text
+Используй скилл pc-gaming-audit.
+
+Сначала сделай полный аудит в режиме только чтения: железо и установленные игры/программы определи сам и покажи списки.
+Не предполагай, что у меня есть Steam, Battle.net, Karing или zapret — проверь, что реально установлено, и пропускай отсутствующие модули.
+Защищённые приложения: <перечисли, что нельзя закрывать и менять, или «нет»>.
+Этап 2: <«пока нельзя — сначала покажи план» или «можно после согласования плана»>.
+Если сейчас запущена игра или лаунчер — выполняй только чтение.
+
+Отвечай на русском.
+```
+
+English prompt — в `README.md`.
+
+## Права администратора
+
+- Запуск ZCode **от администратора** → разрешённые действия этапа 2 выполняются без отдельного UAC-подтверждения каждого шага (бэкапы всё равно делаются).
+- Обычный запуск → скилл обязан спрашивать подтверждение на **каждое** действие, требующее прав администратора, и запускать его через UAC по одному. Часть данных (SMART, Secure Boot и т.п.) будет `UNVERIFIED`.
 
 ## Структура
 
-- `SKILL.md` — основной скилл/промт (на английском, отвечает на языке пользователя)
+- `SKILL.md` — основной скилл/промт (англ., отвечает на языке пользователя)
 - `references/` — команды аудита, Karing/zapret, этап 2, шаблоны отчётов
-- `scripts/` — PowerShell-скрипты (ASCII-only, PowerShell 5.1+)
-- `README.md` — описание для GitHub (English)
+- `scripts/` — 12 PowerShell-скриптов (ASCII-only, PowerShell 5.1+), включая `audit_hardware.ps1`, `audit_apps.ps1`, универсальный `karing_add_direct.ps1` (`-AppName/-Domains/-Processes`)
+- `README.md` — English quick start

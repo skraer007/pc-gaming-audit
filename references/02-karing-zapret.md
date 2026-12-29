@@ -175,7 +175,7 @@ Group order = rule order in `service_core.json`. DIRECT groups must be **before*
 
 ### Group definitions (project-verified; added only for detected/requested apps)
 
-1. **Local loopback (TgWsProxy)**: `domain_suffix: ["localhost"]`; `ip_cidr: ["127.0.0.0/8"]`.
+1. **Local loopback**: `domain_suffix: ["localhost"]`; `ip_cidr: ["127.0.0.0/8"]`.
 2. **WoW / Battle.net DIRECT**:
    - domains: `battle.net`, `battlenet.com.cn`, `blizzard.com`, `blizzardgames.cn`, `blizzard.net`, `blzstatic.net`, `hstatic.net`, `bnetcdn.com`;
    - processes: `Wow.exe`, `WowClassic.exe`, `WowVoiceProxy.exe`, `Battle.net.exe`, `Battle.net Launcher.exe`, `BlizzardBrowser.exe`, `BlizzardError.exe`, `Agent.exe`.
@@ -187,9 +187,22 @@ Group order = rule order in `service_core.json`. DIRECT groups must be **before*
    - domains: `steampowered.com`, `steamcommunity.com`, `steamstatic.com`, `steamcontent.com`, `steamusercontent.com`, `steamgames.com`, `steam-chat.com`, `steamserver.net`, `steamcdn-a.akamaihd.net`, `steamstore-a.akamaihd.net`, `steamvideo-a.akamaihd.net`, `steamuserimages-a.akamaihd.net`, `steamcommunity-a.akamaihd.net`, `valvesoftware.com`, `valve.net`, `s.team`;
    - processes: `steam.exe`, `steamwebhelper.exe`, `steamservice.exe`, `steamerrorreporter.exe`, `steamerrorreporter64.exe`, `gameoverlayui.exe`, `streaming_client.exe`.
 
-### Adding another app (universal)
+### Adding another app (generic, no hardcoded game list)
 
-The script includes built-in groups for loopback, Battle.net/WoW, HoYoverse, YouTube and Steam. For any other launcher/app, add a custom group to `karing_routing_group.json` (same structure: `groupid:"custom"`, `name`, `or:true`, `domain_suffix` and/or `process_name`) and a matching `diversion_group` entry pointing to `direct/direct_out`, before proxy rules. Then restart Karing and verify the generated rule and `/connections`, exactly as above. Alternatively, extend `karing_add_direct.ps1` with a new group definition. Use `-Apps Steam,BattleNet,HoYo,YouTube,Loopback` to force built-in groups or `-Apps Auto` to rely on detection.
+The built-in groups above are **optional presets**. For any other game/app (Valorant, Apex, Dota, a single-player game, a custom launcher, etc.) use the generic parameters:
+
+```powershell
+# dry run first
+karing_add_direct.ps1 -Apps None -AppName "Valorant" `
+  -Processes "VALORANT-Win64-Shipping.exe,RiotClientServices.exe" `
+  -Domains "riotgames.com,valorant.com"
+# apply and restart Karing
+karing_add_direct.ps1 -Apps None -AppName "Valorant" `
+  -Processes "VALORANT-Win64-Shipping.exe,RiotClientServices.exe" `
+  -Domains "riotgames.com,valorant.com" -Apply -Restart
+```
+
+This creates a group `<AppName> DIRECT` with `domain_suffix`/`process_name` and adds the matching `diversion_group` entry to `direct/direct_out`. Process names are usually the most reliable match; derive domains from the app's `/connections` hosts, config, or user input. You can also edit `karing_routing_group.json` manually with the same structure and add a `diversion_group` entry before proxy rules, then restart Karing and verify. `-Apps Auto` only adds presets detected on the PC; `-Apps All` or an explicit list forces built-ins. Never assume the user has Steam/Battle.net/any specific launcher.
 
 ### Verify rules
 

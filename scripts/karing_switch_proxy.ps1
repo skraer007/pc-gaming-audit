@@ -173,7 +173,16 @@ try {
             $conns = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $cp + '/connections') -Headers $headers -TimeoutSec 5
             $list = @($conns.connections)
             W ('  total connections=' + $list.Count)
-            foreach ($c in @($list | Where-Object { ([string]$_.metadata.processPath + ' ' + [string]$_.metadata.host) -match '(?i)steam|battle|wow|blizzard|hoyo' } | Select-Object -First 20)) {
+            $byChain = @{}
+            foreach ($c in $list) {
+                $ch = (@($c.chains) -join '>')
+                if (-not $byChain.ContainsKey($ch)) { $byChain[$ch] = 0 }
+                $byChain[$ch]++
+            }
+            foreach ($k in ($byChain.Keys | Sort-Object { $byChain[$_] } -Descending)) {
+                W ('  chain ' + $k + ': ' + $byChain[$k] + ' connections')
+            }
+            foreach ($c in @($list | Select-Object -First 20)) {
                 W ('    ' + [string]$c.metadata.processPath + ' -> ' + [string]$c.metadata.host + ' | chains=' + (@($c.chains) -join '>') + ' | rule=' + [string]$c.rule)
             }
         } catch { W ('  api error: ' + $_.Exception.Message) }
