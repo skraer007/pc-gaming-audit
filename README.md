@@ -1,5 +1,7 @@
 # pc-gaming-audit
 
+**English** | [Русский](README.ru.md)
+
 A universal ZCode skill (plus PowerShell scripts) for **auditing and optimizing a Windows gaming PC** — any hardware, any games, any launchers.
 
 Two-stage workflow:
