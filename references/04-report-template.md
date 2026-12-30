@@ -34,6 +34,14 @@ STALE groups (no events >= 14 days) are listed only as history, not as current p
 - Timeline anchors: <TPM/USB/NDIS/Wi-Fi/amd/nvlddmkm events around dumps>.
 - WER evidence archived: `_pc_audit/wer_evidence/` (Report.wer copies).
 
+## Drivers (from `audit_drivers.ps1`)
+
+- Problem devices: <none / names + problem code; disabled devices = review only>.
+- GPU driver: <name, version, date, age; generic Microsoft Basic Display Adapter = needs vendor driver>.
+- Key third-party drivers: <count; notable old >3 years or problem rows>.
+- Update candidates tied to evidence: <driver + reason (device error / fresh crash / TDM / user request)>.
+- Latest-version comparison: <official page checked on date / UNVERIFIED (offline)>.
+
 | Name | Type (proc/svc/task/net) | Purpose | Load/risk | Status (keep/protect/review/disable-candidate) |
 |---|---|---|---|---|
 
@@ -48,10 +56,10 @@ impact is `UNVERIFIED`.
 
 ## Plan P0–P3 (ranked by evidence freshness/severity)
 
-- **P0. Critical health / baseline gate.** <fresh kernel/live-dump/crash/SMART/WHEA items>; protect Karing/zapret/anti-cheat; baseline status (<present / missing -> effect UNVERIFIED>).
-- **P1. Network/DPC/GPU/games.** <only if evidenced; Karing/zapret only if installed>.
+- **P0. Critical health / drivers / protection.** <fresh kernel/live-dump/crash/SMART/WHEA items; problem devices or generic GPU driver>; protect Karing/zapret/anti-cheat; baseline decision (<optional baseline before changes / tests only at the end -> effect UNVERIFIED>).
+- **P1. Network/DPC/GPU/games.** <only if evidenced; Karing/zapret only if installed; driver updates with evidence>.
 - **P2. Startup/services/power/storage.** <specific disable-candidates; no uninstall>.
-- **P3. Cosmetics/cleanup + validation.** <shortcuts/icons; itemized cleanup only after evidence archived; repeat measurement and roll back ineffective changes>.
+- **P3. Cosmetics/cleanup + validation + final tests.** <shortcuts/icons; itemized cleanup only after evidence archived; final HWiNFO/PresentMon/LatencyMon tests at the end; roll back ineffective changes>.
 
 Cleanup is never P0/P1. Recycle Bin pre-existing contents: <count/notable items — list before any cleanup>.
 
@@ -67,7 +75,8 @@ Cleanup is never P0/P1. Recycle Bin pre-existing contents: <count/notable items 
 - M8 displays: ...
 - M9 installed programs and games: ...
 - M10 network/route: ...
-- M11 baseline (LatencyMon/PresentMon): <present/missing -> UNVERIFIED>.
+- M10.1 drivers: <problem devices, GPU driver, key third-party drivers, old/generic flags>.
+- M11 final tests (HWiNFO/PresentMon/LatencyMon): <planned at the end / existing baseline / absent -> UNVERIFIED; true input lag UNVERIFIED>.
 - M12 clutter/cleanup (report only): <Recycle Bin pre-existing contents listed>.
 
 ## Context state
@@ -88,8 +97,9 @@ Date: <date>. Backup: `_pc_audit/backup_YYYYMMDD/`. Rollback: <command/script>.
 
 ## Changes (in risk order)
 
-### Critical health / hardware
+### Critical health / hardware / drivers
 - <BSOD/live dump/crash/SMART/HDD cable/driver: what changed, evidence before/after>.
+- Driver updates: <driver + official URL + downloaded to `_pc_audit/drivers/...`; manual or approved silent; signature; exit code; reboot; version verified after restart; rollback command>.
 - <if none: "no critical health fixes were needed">.
 
 ### Network (Karing/zapret; only if installed)
@@ -121,20 +131,42 @@ Date: <date>. Backup: `_pc_audit/backup_YYYYMMDD/`. Rollback: <command/script>.
 - ...
 ```
 
+## Final tests — `_pc_audit/final_tests.md` (at the end)
+
+```markdown
+# Final tests (HWiNFO / PresentMon / LatencyMon)
+
+Date: <date>. Tools: `_pc_audit/tools/` (manifest: `tools_manifest.txt`).
+Game/scene: <priority game, location, settings, duration; same scenario for comparison>.
+Logs: `_pc_audit/logs/hwinfo.csv`, `presentmon.csv`, `latencymon.txt`.
+
+## Results in plain words
+
+- Temperatures (HWiNFO): CPU max <X> °C, GPU max <Y> °C, hotspot <Z> °C; clocks/fans: ...
+- Smoothness (PresentMon): average <X> FPS, 1% low <Y> FPS, 0.1% low <Z> FPS, stutters <N> (<P>%).
+- Driver/system delays (LatencyMon): highest DPC <X> us, highest ISR <Y> us, hard pagefaults <N>; drivers: ...
+- True input lag (mouse click to screen): `UNVERIFIED` — these tools do not measure it directly.
+- Flags: <overheating / high driver delay / stutters or none>.
+- Next step: <none / driver or cooling check with evidence / repeat test>.
+```
+
 ## Final chat message
 
 ```markdown
-**Summary:** <1–2 sentences: PC state and main point>.
+**Summary (in simple words):** <1–2 sentences: is the PC okay, what is the main point>.
 
 **Findings:**
 - <3–7 facts: event IDs, numbers, times, files>.
 - ...
 
 **What I changed (Stage 2):** <if any>
-- ...
+- <driver downloaded to folder / installed and rebooted / setting changed; rollback>.
 
 **What I checked:**
-- <network/rules/ports/curl/API; logs; disks; ...>
+- <network/rules/ports/curl/API; logs; disks; drivers; final test logs>.
+
+**Final test results (if run):**
+- <temperatures, average FPS / 1% low, DPC/ISR in plain words>.
 
 **Risks/rollback:**
 - Backup: `_pc_audit/backup_...`; rollback: <command>.
@@ -145,8 +177,10 @@ Date: <date>. Backup: `_pc_audit/backup_YYYYMMDD/`. Rollback: <command/script>.
 
 - Short, factual, no fluff and no invented values.
 - Every claim comes from command/file output; otherwise `UNVERIFIED`.
+- **Beginner-friendly:** explain technical words in everyday language, give click-by-click steps when the user must act, never paste command output or unexplained English jargon; start with the simple meaning for the user.
 - Never paste raw logs/JSON/CSV in chat; if needed, show a 3–10 line excerpt.
 - Do not promise "100% gain"; state what changes, how it will be verified, and how to roll back.
 - If the user has no Stage 2 permission, explicitly say the system was not changed.
+- Driver updates: default = download to `_pc_audit/drivers/` + manual instructions + restart; silent install only with explicit approval; true input lag is `UNVERIFIED` unless measured by a dedicated method.
 - After each large stage, update `_pc_audit/progress.md` and ask the user to run `/compact`; after compaction read `progress.md` + reports first.
 

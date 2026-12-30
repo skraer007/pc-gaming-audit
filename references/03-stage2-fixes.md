@@ -18,6 +18,26 @@ Contents:
 
 In the reference project, `restore_backup_20261228.ps1` + `.cmd` stopped Karing/zapret/WARP, imported registry, restored zapret lists and Karing configs, re-enabled IObit tasks, started Karing/zapret, returned WARP/IObit to Auto. Dry-run was verified. For another PC, build an equivalent rollback and test it before applying changes.
 
+## 1.1 Driver updates (safe staging)
+
+Use `audit_drivers.ps1` (read-only; part of the health gate). Update only when there is evidence: problem device (`CM_PROB_FAILED_INSTALL`/`FAILED_POST_START`/`DRIVER_FAILED_LOAD`), generic GPU driver, fresh crash/event tied to a driver (`nvlddmkm`/TDR, NDIS/network, storage, USB, Kernel-PnP), or the user explicitly asks. Old date alone is not proof of a fault; disabled devices (`CM_PROB_DISABLED`, e.g. HPET) are review-only — do not auto-enable.
+
+Safe workflow:
+1. Find the exact official download URL for the model + Windows version (GPU vendor page, motherboard/PC support page, Windows Update optional driver updates). Never use driver-booster/unknown sites. Show the user the link and what will be downloaded.
+2. Download to a folder (default; nothing executed):
+   ```powershell
+   & "$S\scripts\prepare_driver_update.ps1" -OutDir $audit -Name "<driver>" -Url "<official URL>" -Device "<device>" -Provider "<vendor>"
+   ```
+   Output folder `_pc_audit\drivers\<timestamp>_<name>\` contains the installer, `README_INSTALL.txt` (simple steps, rollback, SHA256, signature) and metadata. The script checks the Authenticode signature and warns if the host is not in the built-in official list.
+3. Offer the user two options in simple words:
+   - **Manual (recommended):** open the folder, double-click the file, click Next/Install, restart the PC; the screen may blink during a graphics driver update.
+   - **Silent (optional):** only if the vendor supports it and the user explicitly agrees: `-Install -Silent -SilentArgs "<vendor args>"` from elevated PowerShell. Some installers still show a window or require a choice — finish it manually. Show the command to the user before running; never install silently without explicit approval for that driver. Never update BIOS/firmware silently.
+4. `-Install` requires admin, saves `drivers_before_<timestamp>.csv` to `_pc_audit\backup_YYYYMMDD\`, supports `-CreateRestorePoint`, waits up to `-TimeoutMinutes` (default 20), records exit code and reboot-pending state in `install_log.txt`. If the installer is still open at timeout, the user finishes it manually.
+5. After reboot, run `audit_drivers.ps1` again and compare the version in `drivers_audit.txt`. If no benefit or new errors appear — roll back.
+6. Rollback: Device Manager → device → Properties → Driver → Roll back driver (if available), or reinstall the previous version; restart.
+
+Never install several driver updates at once. One or two reboots are expected; warn the user to save work first.
+
 ## 2. Startup and services
 
 Criteria:
@@ -83,4 +103,6 @@ Reference project Redmi G Pro 27Q 2560×1440@180: Standard/Native, Custom R46/G4
 - Startup: re-read Run/StartupApproved/tasks/services — disabled items do not start after reboot; anti-cheat/Karing/zapret intact.
 - Disks: attr199 delta 0, no new `disk 153`/`storahci 129`/WHEA.
 - GPU: no new WHEA/TDR; stress test passed; temps/RPM normal.
-- Result: `_pc_audit/stage2_report.md` + rollback command + `UNVERIFIED` list.
+- Drivers: re-run `audit_drivers.ps1` after reboot — version changed as expected, no new problem devices; otherwise roll back.
+- Final tests (at the end, after the base is ready): `prepare_test_tools.ps1` downloads HWiNFO/PresentMon/LatencyMon into `_pc_audit\tools\`; the user runs one test at a time for 10–15 minutes and saves logs to `_pc_audit\logs\`; then `analyze_hwinfo_log.ps1`, `analyze_presentmon_log.ps1`, `analyze_latencymon_log.ps1` produce compact analyses. True input lag is `UNVERIFIED` (no dedicated measurement); compare only identical scenarios.
+- Result: `_pc_audit/stage2_report.md` + rollback command + `UNVERIFIED` list; explain results in plain beginner-friendly language.

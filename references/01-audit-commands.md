@@ -3,7 +3,7 @@
 Save everything to `_pc_audit/`. Never paste raw JSON/CSV/logs into chat — only summaries.
 If a command is unavailable or access is denied, write `UNVERIFIED` and the reason.
 
-**Order:** Stage 0 `audit_hardware.ps1` + `audit_apps.ps1` → show detected games/launchers → ask user route (health-first vs optimization-first/full), priorities, protected apps, Stage 2 permission → run the mandatory **health gate first** (`audit_events`, `audit_minidumps`, `audit_crashes`, `audit_whea`, `audit_disks`) → report/plan → only then optimization audit (`collect_audit`, Karing/zapret, baseline). Never clean files/WER/dumps or fix network before the health gate evidence is parsed and archived. Update `_pc_audit/progress.md` and ask the user to run `/compact` after each large stage.
+**Order:** Stage 0 `audit_hardware.ps1` + `audit_apps.ps1` → show detected games/launchers → ask user route (health-first vs optimization-first/full), priorities, protected apps, Stage 2 permission → run the mandatory **health gate first** (`audit_events`, `audit_minidumps`, `audit_crashes`, `audit_whea`, `audit_disks`, `audit_drivers`) → report/plan → only then optimization audit (`collect_audit`, Karing/zapret). Heavy tests (HWiNFO/PresentMon/LatencyMon) are downloaded and run at the very end, after fixes, unless the user explicitly wants a before/after baseline. Never clean files/WER/dumps or fix network before the health gate evidence is parsed and archived. Update `_pc_audit/progress.md` and ask the user to run `/compact` after each large stage. Answer in plain beginner-friendly language (see SKILL.md "Plain-language communication").
 
 ## 0. Artifacts
 
@@ -26,7 +26,12 @@ If a command is unavailable or access is denied, write `UNVERIFIED` and the reas
 | `zapret_audit.txt` | zapret service ImagePath/flags, WinDivert, exclusion lists, Karing TUN/endpoint coverage, events |
 | `karing_inspect.txt` | Karing mode, configs, rules, routes/DNS/proxy, API `/connections` |
 | `wer_evidence/` | archived copies of `Report.wer` from WER ReportQueue/ReportArchive (before any cleanup) |
+| `drivers_audit.txt` / `drivers.csv` | problem devices, GPU driver, key third-party drivers, old/generic flags, official vendor pages |
 | `latencymon.txt` | LatencyMon presence/reports (or NOT FOUND) |
+| `drivers/` | staged driver installers: `<timestamp>_<name>/<installer>`, `README_INSTALL.txt`, `install_log.txt`; created only by `prepare_driver_update.ps1` |
+| `tools/` | HWiNFO portable, PresentMon, LatencyMon installer, `README_HOW_TO_RUN.txt`, `tools_manifest.txt` (URLs/SHA256/signatures) |
+| `logs/` | user test logs: `hwinfo.csv`, `presentmon.csv`, `latencymon.txt` (or `.html`); optional `logs/before/` |
+| `hwinfo_analysis.txt`, `presentmon_analysis.txt`, `latencymon_analysis.txt` | compact analyses from the final-test scripts |
 | `report.md` | compact stage 1 report |
 | `progress.md` | stage/state for `/compact` and resuming (update after each large stage) |
 
@@ -212,13 +217,29 @@ Use the output to build the game/launcher list, check SSD vs HDD placement, and 
 - Launcher logs: `Proxies detected`, `Disconnected`, socket errors. Game logs: after exit.
 - For disconnects: correlate time with Karing `service_core.log` (VPN endpoint/DNS errors), launcher logs, and System events; look for NIC/WHEA errors separately.
 
-## 11. M11 — LatencyMon / PresentMon / HWiNFO
+## 10.1 Drivers and device state
 
-- LatencyMon: look for `C:\Program Files\LatencyMon\LatMon.exe`; check reports; if none — `UNVERIFIED`.
-- Baseline instructions: run LatencyMon as admin → Start, play 10–15 minutes normally; after Stop save report (Drivers/Processes/CPUs) to `_pc_audit\baseline_YYYYMMDD\`.
-- 1% low: PresentMon (CSV) or CapFrameX 10–15 min; compute from `MsBetweenPresents`/`FrameTime`: sort frame times, mean of worst 1% (and 0.1%), avg FPS, median, spikes >2× median.
-- HWiNFO: CSV logging (CPU/GPU temps, clocks, power, fans, load). Column layout depends on version — find by names, never hardcode indices.
-- Do not judge "better/worse" without before/after baseline; compare identical scenarios.
+```powershell
+& "$S\scripts\audit_drivers.ps1" -OutDir $audit
+```
+
+Read `drivers_audit.txt`:
+- **Problem devices:** `Status != OK` or `ConfigManagerErrorCode != 0` (`CM_PROB_DISABLED` = disabled, often intentional — review only; `CM_PROB_FAILED_INSTALL`/`FAILED_POST_START`/`DRIVER_FAILED_LOAD` = real error).
+- **GPU/display:** name, vendor, driver version, driver date, age; generic `Microsoft Basic Display Adapter` = install the vendor driver.
+- **Key third-party drivers:** non-Microsoft drivers in Display/Net/Media/HDC/SCSIAdapter/USB/Bluetooth/System/SecurityDevices; old (>3 years) is `review-old`, not automatically a fault.
+- **Official pages:** GPU vendor, motherboard/PC support page (MSI/ASUS/Gigabyte/ASRock/Lenovo/HP/Dell/Acer) — use only official sources, never driver-booster sites.
+- Latest-version comparison is not available offline: the AI may check the official page with web search when a driver update is proposed; otherwise mark the comparison `UNVERIFIED`.
+- Update only on evidence (device error, generic GPU driver, fresh crash/event tied to a driver). Stage via `prepare_driver_update.ps1` (see `03-stage2-fixes.md`).
+
+## 11. M11 — final tests: HWiNFO / PresentMon / LatencyMon (at the end)
+
+- **When:** after the base fixes/cleanup are done (final stage), not at the start. Optional baseline: if the user wants proof of improvement, run the same test before performance changes and save logs to `_pc_audit\logs\before\`.
+- **Tools:** `prepare_test_tools.ps1 -OutDir $audit` downloads HWiNFO portable (zip), PresentMon (GitHub release), LatencyMon installer into `_pc_audit\tools\`, creates `_pc_audit\logs\` and writes `tools\README_HOW_TO_RUN.txt` + `tools_manifest.txt` (URLs/SHA256/signatures). It runs nothing.
+- **HWiNFO:** Sensors-only → Start → Start logging → save `_pc_audit\logs\hwinfo.csv` → play 10–15 min → Stop logging. Analyzer: `analyze_hwinfo_log.ps1` (temperatures, clocks, power, fans, throttling flags). Column layout varies by version; matching is by header names.
+- **PresentMon:** start game → choose game → Capture/Start → play 10–15 min → stop → save `_pc_audit\logs\presentmon.csv`. Analyzer: `analyze_presentmon_log.ps1` (`msBetweenPresents`/`FrameTime`: avg FPS, 1% low, 0.1% low, median/worst frame, stutters >2× median, dropped).
+- **LatencyMon:** install from `_pc_audit\tools\latencymon\LatencyMon.exe`, run as admin → Start → play/use PC 10–15 min → Stop → File > Save Report → `_pc_audit\logs\latencymon.txt` (or `.html`). Analyzer: `analyze_latencymon_log.ps1` (interrupt-to-process latency, highest ISR/DPC routine time, hard pagefaults, mentioned drivers).
+- **Input lag honesty:** true mouse-click-to-screen latency is not measured by these programs; LatencyMon is a driver/system-delay proxy, PresentMon shows frame pacing/smoothness. Mark true input lag `UNVERIFIED` unless measured by a dedicated method.
+- Do not judge "better/worse" without identical scenarios (same game/scene/settings/duration); compare before/after only if a baseline was saved.
 
 ## 12. M12 — clutter and cleanup (report only)
 
