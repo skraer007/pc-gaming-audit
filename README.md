@@ -14,7 +14,7 @@ The skill explains everything in **plain beginner-friendly language**: no assume
 
 At the start the skill asks whether to begin with **health/errors diagnostics** (recommended) or with the **optimization/performance** audit — but the mandatory read-only health gate (events/WER/dumps/crashes/SMART/drivers) always runs before any cleanup or fix. Fixes are ordered by evidence: critical health & drivers → network → performance → cosmetics → cleanup last. WER/dump evidence is archived before anything is cleaned, and the Recycle Bin's pre-existing contents are listed before any cleanup (never "empty the bin").
 
-No game titles, GPU vendors, drive layouts, or VPN tools are assumed. If Karing/zapret are not installed, their steps are skipped.
+No game titles, launchers, GPU vendors, drive layouts, or VPN/proxy tools are assumed. If a supported optional tool is not installed, its steps are skipped.
 
 ## Quick start (put the skill into a ZCode project)
 
@@ -79,7 +79,7 @@ Use the pc-gaming-audit skill.
 
 Start with a read-only audit. First detect my hardware and installed games/apps and show me the lists.
 Ask me whether to start with errors/health diagnostics (recommended) or with the optimization/performance audit.
-Do not assume I have Steam, Battle.net, Karing, or zapret — check what is actually installed and skip any missing modules.
+Do not assume which launchers, games, VPN/proxy tools, or network utilities I have — detect what is actually installed and skip any missing modules.
 Always collect the health evidence (events, WER/dumps, crashes, SMART, drivers) before any cleanup or fix.
 For driver updates: download the installer to a folder and explain how to install it and restart; do not install silently without my explicit approval.
 Do the HWiNFO/PresentMon/LatencyMon tests at the end, after the base is prepared: download the tools, give me simple instructions, then analyze the logs.
@@ -99,7 +99,7 @@ Reply in <your language>.
 
 Начни с аудита в режиме только чтения: железо и установленные игры/программы определи сам и покажи списки.
 Спроси меня, с чего начать: с разбора ошибок/здоровья (рекомендую) или с оптимизации/производительности.
-Не предполагай, что у меня есть Steam, Battle.net, Karing или zapret — проверь, что реально установлено, и пропускай отсутствующие модули.
+Не предполагай заранее, какие у меня лаунчеры, игры, VPN/прокси-инструменты или сетевые утилиты установлены — определи это сам и пропускай отсутствующие модули.
 Сначала обязательно собери данные о здоровье (события, WER/дампы, краши, SMART) — и только потом что-либо чисти или исправляй.
 Защищённые приложения: <перечисли, что нельзя закрывать и менять, или «нет»>.
 Этап 2: <«пока нельзя — сначала покажи план» или «можно после согласования плана»>.

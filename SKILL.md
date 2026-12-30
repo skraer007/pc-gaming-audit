@@ -17,7 +17,7 @@ Respond in the user's language. Keep the chat report compact and factual; keep r
 6. **Do not touch protected or critical things.** Do not close or change apps the user marked protected. Do not modify anti-cheat software, game files (especially while a game is running), personal documents, or messengers. Karing and zapret are critical: never disable/restart them during a game session and do not break working scenarios.
 7. **Do not guess.** If data is absent, access is denied, or a value is not readable from Windows (BIOS, FCLK, Resizable BAR, "Startup impact", etc.) — write `UNVERIFIED`, not an invented value.
 8. **Verify facts, not expectations.** After every change, verify actual state (config, adapters, routes, ports, API, logs). If a change gives no measurable benefit or breaks something — roll it back.
-9. **Universal by design.** Never assume a specific game, GPU vendor, laptop/desktop, drive layout, Karing version, port, or task name. Detect them. Skip modules that do not apply.
+9. **Universal by design.** Never assume specific games, launchers, install paths, GPU vendor, laptop/desktop, drive layout, VPN/proxy tool or its version, port, or task name. Detect them. Skip modules that do not apply.
 10. **Context hygiene.** After every large stage (audit report, plan approval, each big fix group) save the current state to `_pc_audit/progress.md` and ask the user to run `/compact`. After compaction (or in a new chat), read `_pc_audit/progress.md` and the reports first, then continue. Never paste raw logs/dumps into chat; they only live in files.
 11. **Plain language for absolute beginners.** Many users do not know what PowerShell, a driver, BIOS, or a registry is. Answer so a complete beginner can follow: short sentences, numbered steps, exact buttons/menus. Explain every unavoidable technical word in everyday words the first time (for example: "драйвер — это программа, которая объясняет Windows, как работать с видеокартой"). Do not dump command output or English jargon; if the user must do something, say exactly where to click ("нажмите кнопку Пуск, введите «Диспетчер устройств», нажмите Enter"). If you can run a command yourself, do it instead of asking the user. Always say what will happen, whether the PC will restart, and whether the screen may blink. Put the simple explanation first; technical details can go in a short "if you want details" note. See "Plain-language communication" below.
 
@@ -93,7 +93,7 @@ At the start, collect a quick read-only profile, then ask the user one compact q
 & "$S\scripts\audit_apps.ps1" -OutDir $audit
 ```
 
-Show a short list of detected launchers/games (with detection source) and hardware. Do not assume any titles; the user may play only Valorant or single-player games.
+Show a short list of detected launchers/games (with detection source) and hardware. Do not assume any titles or launchers; the user may play only one game.
 
 **Step 0.2 — establish (from the user's message or one compact question):**
 

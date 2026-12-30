@@ -14,7 +14,7 @@
 
 В начале скилл спрашивает, с чего начать — с **диагностики ошибок/здоровья** (рекомендуется) или с **аудита оптимизации/производительности**, — но обязательный read-only health-gate (события/WER/дампы/краши/SMART/драйверы) всегда выполняется до любой чистки или исправления. Исправления идут по доказательствам: критическое здоровье и драйверы → сеть → производительность → косметика → чистка в последнюю очередь. Доказательства WER/дампов архивируются до любой чистки, а содержимое корзины, которое уже лежало там до нас, перечисляется до чистки (никаких «очистить корзину целиком»).
 
-Никакие игры, вендоры GPU, раскладка дисков или VPN-инструменты не предполагаются заранее. Если Karing/zapret не установлены — их шаги пропускаются.
+Никакие игры, лаунчеры, вендоры GPU, раскладка дисков или VPN/прокси-инструменты не предполагаются заранее. Если поддерживаемый опциональный инструмент не установлен — его шаги пропускаются.
 
 ## Быстрый старт (положить скилл в проект ZCode)
 
@@ -79,7 +79,7 @@ Test-Path "$proj\.agents\skills\pc-gaming-audit\SKILL.md"
 
 Начни с аудита в режиме только чтения: железо и установленные игры/программы определи сам и покажи списки.
 Спроси меня, с чего начать: с разбора ошибок/здоровья (рекомендую) или с оптимизации/производительности.
-Не предполагай, что у меня есть Steam, Battle.net, Karing или zapret — проверь, что реально установлено, и пропускай отсутствующие модули.
+Не предполагай заранее, какие у меня лаунчеры, игры, VPN/прокси-инструменты или сетевые утилиты установлены — определи это сам и пропускай отсутствующие модули.
 Сначала обязательно собери данные о здоровье (события, WER/дампы, краши, SMART, драйверы) — и только потом что-либо чисти или исправляй.
 Для драйверов: скачай установщик в папку и объясни, как установить и перезагрузиться; не ставь тихо без моего явного согласия.
 Тесты HWiNFO/PresentMon/LatencyMon сделай в конце, когда база подготовлена: скачай программы, дай простую инструкцию, потом проанализируй логи.
@@ -99,7 +99,7 @@ Use the pc-gaming-audit skill.
 
 Start with a read-only audit. First detect my hardware and installed games/apps and show me the lists.
 Ask me whether to start with errors/health diagnostics (recommended) or with the optimization/performance audit.
-Do not assume I have Steam, Battle.net, Karing, or zapret — check what is actually installed and skip any missing modules.
+Do not assume which launchers, games, VPN/proxy tools, or network utilities I have — detect what is actually installed and skip any missing modules.
 Always collect the health evidence (events, WER/dumps, crashes, SMART) before any cleanup or fix.
 Protected apps: <list apps you do not want closed or changed, or "none">.
 Stage 2: <"not allowed yet — show me the plan first" or "allowed after I approve the plan">.
