@@ -68,11 +68,15 @@ function Get-RegistryPrograms {
 
 $games = New-Object 'System.Collections.Generic.List[object]'
 $launchers = New-Object 'System.Collections.Generic.List[object]'
+$programs = Get-RegistryPrograms
 
 # Launchers
 $launcherCandidates = @(
     @{ Name = 'Steam'; Path = 'C:\Program Files (x86)\Steam\steam.exe' },
     @{ Name = 'Steam'; Path = 'C:\Program Files\Steam\steam.exe' },
+    @{ Name = 'Epic Games Launcher'; Path = 'C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe' },
+    @{ Name = 'Epic Games Launcher'; Path = 'C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe' },
+    @{ Name = 'Epic Games Launcher'; Path = 'C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe' },
     @{ Name = 'Epic Games Launcher'; Path = 'C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe' },
     @{ Name = 'Battle.net'; Path = 'C:\Program Files (x86)\Battle.net\Battle.net Launcher.exe' },
     @{ Name = 'Battle.net'; Path = 'C:\Program Files\Battle.net\Battle.net Launcher.exe' },
@@ -94,7 +98,29 @@ foreach ($c in $launcherCandidates) {
         }
     }
 }
-foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '(?i)^(steam\.exe|epicgameslauncher\.exe|battle\.net( launcher)?\.exe|eadesktop\.exe|origin\.exe|ubisoftconnect\.exe|galaxyclient\.exe|launcher\.exe|riotclientservices\.exe)$' })) {
+# Custom install locations from the uninstall registry (e.g. Epic/Launcher in a non-default drive/folder)
+foreach ($prg in $programs) {
+    $loc = [string]$prg.InstallLocation
+    if (-not $loc -or -not (Test-Path -LiteralPath $loc)) { continue }
+    $extra = @()
+    if ($prg.Name -match '(?i)^Epic Games Launcher$') {
+        $extra = @((Join-Path $loc 'Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe'), (Join-Path $loc 'Launcher\Portal\Binaries\Win32\EpicGamesLauncher.exe'))
+    } elseif ($prg.Name -match '(?i)^Battle\.net$|Blizzard Battle\.net') {
+        $extra = @((Join-Path $loc 'Battle.net Launcher.exe'))
+    } elseif ($prg.Name -match '(?i)^Ubisoft Connect$') {
+        $extra = @((Join-Path $loc 'UbisoftConnect.exe'))
+    }
+    foreach ($ex in $extra) {
+        if ($ex -and (Test-Path -LiteralPath $ex)) {
+            $key = $ex.ToLowerInvariant()
+            if (-not $seenLauncherPaths.ContainsKey($key)) {
+                $seenLauncherPaths[$key] = $true
+                $launchers.Add([pscustomobject]@{ Name = $prg.Name; Path = $ex; Drive = Get-DriveKind $ex })
+            }
+        }
+    }
+}
+foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match '(?i)^(steam\.exe|epicgameslauncher\.exe|battle\.net( launcher)?\.exe|eadesktop\.exe|origin\.exe|ubisoftconnect\.exe|galaxyclient\.exe|riotclientservices\.exe)$' -or (($_.Name -match '(?i)^launcher\.exe$') -and ([string]$_.ExecutablePath -match '(?i)HoYoPlay')) })) {
     $ex = [string]$p.ExecutablePath
     if ($ex -and (Test-Path -LiteralPath $ex)) {
         $key = $ex.ToLowerInvariant()
@@ -209,6 +235,23 @@ if (Test-Path -LiteralPath 'C:\XboxGames') {
     }
 }
 
+# Games from uninstall registry entries of game publishers (e.g. Blizzard/EA/Rockstar titles
+# installed outside launcher manifest folders, like Overwatch in Program Files).
+$publisherGameRegex = '(?i)^(Blizzard Entertainment|Electronic Arts|Rockstar Games|Ubisoft|Square Enix|Bethesda Softworks|CD Projekt|2K Games|SEGA|BANDAI NAMCO|CAPCOM|Paradox Interactive|THQ Nordic|Warner Bros)'
+$excludeGameName = '(?i)redistributable|directx|vcredist|\.net |launcher|battle\.net|EA app|Origin|Ubisoft Connect|Rockstar Games Launcher|GOG Galaxy|Steam|anti-cheat|easy anti|battleye|vanguard|punkbuster|overwolf|editor|SDK|toolkit|benchmark|mod manager'
+foreach ($prg in $programs) {
+    $pub = [string]$prg.Publisher
+    $loc = [string]$prg.InstallLocation
+    $nm = [string]$prg.Name
+    if (-not $pub -or ($pub -notmatch $publisherGameRegex)) { continue }
+    if (-not $nm -or ($nm -match $excludeGameName)) { continue }
+    if (-not $loc -or -not (Test-Path -LiteralPath $loc)) { continue }
+    $games.Add([pscustomobject]@{
+        Source = 'Uninstall registry'; Name = $nm; AppId = ''; InstallLocation = $loc
+        SizeMB = $prg.SizeMB; Drive = Get-DriveKind $loc; Manifest = $prg.RegistryKey
+    })
+}
+
 # Generic game folders on fixed drives (covers launchers without manifests, e.g. Battle.net/HoYoPlay)
 $gameFolders = New-Object 'System.Collections.Generic.List[object]'
 $seenGameFolders = @{}
@@ -268,7 +311,16 @@ try {
     }
 } catch { }
 
-$programs = Get-RegistryPrograms
+$seenGameKeys = @{}
+$gamesDedup = New-Object 'System.Collections.Generic.List[object]'
+foreach ($g in $games) {
+    $gk = (([string]$g.Name).ToLowerInvariant() + '|' + ([string]$g.InstallLocation).ToLowerInvariant().TrimEnd('\'))
+    if ($seenGameKeys.ContainsKey($gk)) { continue }
+    $seenGameKeys[$gk] = $true
+    $gamesDedup.Add($g)
+}
+$games = $gamesDedup
+
 $result = [pscustomobject]@{
     CollectedAt = (Get-Date).ToString('s')
     Launchers = @($launchers | Sort-Object Name, Path)
@@ -289,7 +341,7 @@ W ''
 W '=== Launchers ==='
 foreach ($l in $result.Launchers) { W ('  ' + $l.Name + ' | ' + $l.Path + ' | drive=' + $l.Drive) }
 W ''
-W '=== Games (Steam/Epic/GOG/Ubisoft/XboxGames) ==='
+W '=== Games (Steam/Epic/GOG/Ubisoft/XboxGames/Uninstall registry) ==='
 foreach ($g in $result.Games) {
     W ('  [' + $g.Source + '] ' + $g.Name + ' | ' + $g.InstallLocation + ' | drive=' + $g.Drive + ' | sizeMB=' + $g.SizeMB)
 }

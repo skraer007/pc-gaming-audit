@@ -1,7 +1,12 @@
 param(
-  [string]$OutDir = (Join-Path (Get-Location) '_pc_audit')
+  [string]$OutDir = (Join-Path (Get-Location) '_pc_audit'),
+  [int]$SinceDays = 30
 )
+# Read-only event log audit with recency windows (24h/7d/30d), freshness tags,
+# noise classification, and recurring top lists.
 $ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+[System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
 if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
 $out = New-Object 'System.Collections.Generic.List[string]'
 function W([string]$s){ $out.Add($s) }
@@ -12,6 +17,33 @@ function TrimMsg($e, [int]$n){
   if($m.Length -gt $n){ $m = $m.Substring(0,$n) + '...' }
   return $m
 }
+$now = Get-Date
+if ($SinceDays -lt 1) { $SinceDays = 30 }
+$since = $now.AddDays(-$SinceDays)
+$since24 = $now.AddHours(-24)
+$since7 = $now.AddDays(-7)
+$since14 = $now.AddDays(-14)
+$since30 = $now.AddDays(-30)
+
+function Get-LogEvents([string]$logName, $levels, [datetime]$start) {
+  try {
+    return @(Get-WinEvent -FilterHashtable @{LogName=$logName; Level=$levels; StartTime=$start} -ErrorAction Stop)
+  } catch { return @() }
+}
+function Get-FreshTag([datetime]$last) {
+  if ($last -ge $since7) { return 'FRESH' }
+  if ($last -lt $since14) { return 'STALE' }
+  return 'RECENT'
+}
+function Test-Noise([string]$provider, [int]$id) {
+  if ($provider -eq 'DistributedCOM' -and $id -eq 10016) { return $true }
+  if ($provider -match 'Firewall' -and $id -eq 2042) { return $true }
+  if ($provider -match '\.NET Runtime' -and $id -eq 1022) { return $true }
+  return $false
+}
+function Count-Since($arr, [datetime]$t) {
+  return @($arr | Where-Object { $_.TimeCreated -ge $t }).Count
+}
 
 W '================ LOG COVERAGE ================'
 $sOld = Get-WinEvent -LogName System -Oldest -MaxEvents 1
@@ -20,74 +52,120 @@ $aOld = Get-WinEvent -LogName Application -Oldest -MaxEvents 1
 $aNew = Get-WinEvent -LogName Application -MaxEvents 1
 W ('System: ' + $sOld.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' .. ' + $sNew.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' oldestRec=' + $sOld.RecordId + ' newestRec=' + $sNew.RecordId)
 W ('Application: ' + $aOld.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' .. ' + $aNew.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' oldestRec=' + $aOld.RecordId + ' newestRec=' + $aNew.RecordId)
+W ('checked_at=' + $now.ToString('yyyy-MM-dd HH:mm:ss') + ' | detail_window_days=' + $SinceDays)
 
 W ''
-W '================ BLUESCREEN / CRASH HISTORY ================'
-$bc = Get-WinEvent -FilterHashtable @{LogName='System'; Id=1001} | Where-Object { $_.ProviderName -match 'WER-SystemErrorReporting|BugCheck' }
-if($bc){
+W '================ FRESHNESS WINDOWS ================'
+$sysE = Get-LogEvents 'System' @(1,2) $since
+$sysW = Get-LogEvents 'System' @(3) $since
+$appE = Get-LogEvents 'Application' @(1,2) $since
+$appW = Get-LogEvents 'Application' @(3) $since
+W ('window | System err/crit | System warn | Application err/crit | Application warn')
+foreach ($win in @(@{N='24h';T=$since24}, @{N='7d';T=$since7}, @{N='30d';T=$since30})) {
+  W ('  ' + $win.N.PadRight(5) + ' | ' + (Count-Since $sysE $win.T) + ' | ' + (Count-Since $sysW $win.T) + ' | ' + (Count-Since $appE $win.T) + ' | ' + (Count-Since $appW $win.T))
+}
+if ($SinceDays -lt 30) { W ('  note: 30d counts are limited to the loaded ' + $SinceDays + 'd window') }
+
+W ''
+W '================ BLUESCREEN / CRASH HISTORY (full log) ================'
+$bc = @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=1001} -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'WER-SystemErrorReporting|BugCheck' } | Sort-Object TimeCreated)
+if($bc.Count -gt 0){
   W ('BugCheck 1001 events: ' + $bc.Count)
-  foreach($e in ($bc | Sort-Object TimeCreated)){
+  foreach($e in ($bc | Select-Object -Last 20)){
     W ('  ' + $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' | ' + $e.ProviderName + ' | ' + (TrimMsg $e 300))
   }
 } else { W 'BugCheck 1001 events: none in System log' }
-$kp = Get-WinEvent -FilterHashtable @{LogName='System'; Id=41,6008} | Where-Object { $_.ProviderName -match 'Kernel-Power|EventLog' }
-if($kp){
+$kp = @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=41,6008} -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match 'Kernel-Power|EventLog' } | Sort-Object TimeCreated)
+if($kp.Count -gt 0){
   W ('Kernel-Power 41 / 6008 events: ' + $kp.Count)
-  foreach($e in ($kp | Sort-Object TimeCreated)){ W ('  ' + $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' | ' + $e.ProviderName + ' | id=' + $e.Id + ' | ' + (TrimMsg $e 160)) }
+  foreach($e in ($kp | Select-Object -Last 20)){ W ('  ' + $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' | ' + $e.ProviderName + ' | id=' + $e.Id + ' | ' + (TrimMsg $e 160)) }
 } else { W 'Kernel-Power 41 / 6008: none' }
 W ''
-W '--- Minidump files ---'
-foreach($p in 'C:\Windows\Minidump','C:\Windows\LiveKernelReports'){
+W '--- Minidump / LiveKernel / WER file counts (detailed parsing: audit_minidumps.ps1) ---'
+foreach($p in 'C:\Windows\Minidump','C:\Windows\LiveKernelReports','C:\ProgramData\Microsoft\Windows\WER\ReportQueue','C:\ProgramData\Microsoft\Windows\WER\ReportArchive'){
   if(Test-Path -LiteralPath $p){
-    $fs = Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime
-    W ('  ' + $p + ': ' + $fs.Count + ' files')
-    foreach($f in ($fs | Select-Object -Last 30)){ W ('    ' + $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') + ' | ' + $f.Length + ' | ' + $f.FullName) }
+    $fs = @(Get-ChildItem -LiteralPath $p -Recurse -File -ErrorAction SilentlyContinue)
+    $last = @($fs | Sort-Object LastWriteTime | Select-Object -Last 1)
+    W ('  ' + $p + ': ' + $fs.Count + ' files' + $(if ($last.Count -gt 0) { ' | newest=' + $last[0].LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') } else { '' }))
   } else { W ('  ' + $p + ': not found') }
 }
 $md = Get-Item -LiteralPath 'C:\Windows\MEMORY.DMP' -ErrorAction SilentlyContinue
 if($md){ W ('  MEMORY.DMP: ' + $md.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') + ' | ' + $md.Length + ' bytes') } else { W '  MEMORY.DMP: none' }
-W ''
-W '--- WER Kernel reports ---'
-$wer = 'C:\ProgramData\Microsoft\Windows\WER\ReportArchive'
-if(Test-Path -LiteralPath $wer){
-  $k = Get-ChildItem -LiteralPath $wer -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'Kernel|BlueScreen|LiveKernel' } | Sort-Object LastWriteTime
-  W ('  Kernel-related WER folders: ' + $k.Count)
-  foreach($d in ($k | Select-Object -Last 30)){ W ('    ' + $d.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') + ' | ' + $d.Name) }
-} else { W '  WER ReportArchive not found' }
 
 W ''
-W '================ SYSTEM EVENTS (LEVELS 1-2) ================'
-$sysE = Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2}
-W ('total system errors/critical: ' + $sysE.Count)
+W ('================ LIVE KERNEL / USBXHCI-OPERATIONAL (last ' + $SinceDays + 'd) ================')
+$usbLogs = @(Get-WinEvent -ListLog '*USBXHCI*' -ErrorAction SilentlyContinue | ForEach-Object { $_.LogName })
+if ($usbLogs.Count -eq 0) { W '  USBXHCI operational log not found' }
+foreach ($ul in $usbLogs) {
+  $uev = @()
+  try { $uev = @(Get-WinEvent -FilterHashtable @{LogName=$ul; Id=50; StartTime=$since} -ErrorAction Stop) } catch { }
+  W ('  log=' + $ul + ' | id50_count=' + $uev.Count)
+  if ($uev.Count -gt 0) {
+    $byDay = $uev | Group-Object { $_.TimeCreated.ToString('yyyy-MM-dd') } | Sort-Object Name
+    foreach ($g in $byDay) { W ('    ' + $g.Name + ': ' + $g.Count) }
+    foreach ($e in @($uev | Sort-Object TimeCreated | Select-Object -Last 5)) {
+      W ('    ' + $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' | ' + (TrimMsg $e 240))
+    }
+  }
+}
+
+W ''
+W ('================ SYSTEM ERRORS/CRITICAL (last ' + $SinceDays + 'd) ================')
+W ('total system errors/critical in window: ' + $sysE.Count)
 $grp = $sysE | Group-Object { $_.ProviderName + ' | id=' + $_.Id + ' | lvl=' + $_.Level } | Sort-Object Count -Descending
 foreach($g in ($grp | Select-Object -First 40)){
   $first = ($g.Group | Sort-Object TimeCreated | Select-Object -First 1)
   $last = ($g.Group | Sort-Object TimeCreated | Select-Object -Last 1)
-  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $first.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $last.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $first 170))
+  $kind = if (Test-Noise $first.ProviderName $first.Id) { 'NOISE' } else { 'SIGNAL' }
+  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $kind + ' | ' + (Get-FreshTag $last.TimeCreated) + ' | ' + $first.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $last.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $last 170))
 }
+
 W ''
-W '================ SYSTEM WARNINGS (LEVEL 3) ================'
-$sysW = Get-WinEvent -FilterHashtable @{LogName='System'; Level=3}
-W ('total system warnings: ' + $sysW.Count)
+W '================ FRESH & RECURRING (noise excluded, count >= 3) ================'
+function Write-Recurring([string]$title, $events, [int]$minCount) {
+  W ('--- ' + $title + ' ---')
+  $groups = @($events | Where-Object { -not (Test-Noise $_.ProviderName $_.Id) } | Group-Object { $_.ProviderName + ' | id=' + $_.Id } | Where-Object { $_.Count -ge $minCount } | Sort-Object Count -Descending | Select-Object -First 10)
+  if ($groups.Count -eq 0) { W '  none'; return }
+  foreach ($g in $groups) {
+    $last = ($g.Group | Sort-Object TimeCreated | Select-Object -Last 1)
+    $first = ($g.Group | Sort-Object TimeCreated | Select-Object -First 1)
+    W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + (Get-FreshTag $last.TimeCreated) + ' | ' + $first.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $last.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $last 170))
+  }
+}
+Write-Recurring '7d recurring' @($sysE | Where-Object { $_.TimeCreated -ge $since7 }) 3
+Write-Recurring '30d recurring' @($sysE | Where-Object { $_.TimeCreated -ge $since30 }) 3
+Write-Recurring 'Application 7d recurring' @($appE | Where-Object { $_.TimeCreated -ge $since7 }) 3
+
+W ''
+W ('================ SYSTEM WARNINGS (LEVEL 3, last ' + $SinceDays + 'd) ================')
+W ('total system warnings in window: ' + $sysW.Count)
 $grpW = $sysW | Group-Object { $_.ProviderName + ' | id=' + $_.Id } | Sort-Object Count -Descending
 foreach($g in ($grpW | Select-Object -First 40)){
   $first = ($g.Group | Sort-Object TimeCreated | Select-Object -First 1)
   $last = ($g.Group | Sort-Object TimeCreated | Select-Object -Last 1)
-  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $first.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $last.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $first 170))
+  $kind = if (Test-Noise $first.ProviderName $first.Id) { 'NOISE' } else { 'SIGNAL' }
+  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $kind + ' | ' + (Get-FreshTag $last.TimeCreated) + ' | ' + $first.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $last.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $last 170))
 }
+
 W ''
-W '================ DISK / STORAGE / WHEA DETAIL ================'
-$diskEv = Get-WinEvent -FilterHashtable @{LogName='System'} | Where-Object { $_.ProviderName -match '^(disk|storahci|stornvme|volmgr|Ntfs|partmgr|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-StorPort)' }
-W ('disk/storage/WHEA total events (all levels): ' + $diskEv.Count)
+W ('================ DISK / STORAGE / WHEA DETAIL (last ' + $SinceDays + 'd) ================')
+$providers = @('disk','storahci','stornvme','volmgr','Ntfs','partmgr','Microsoft-Windows-WHEA-Logger','Microsoft-Windows-StorPort')
+$diskEv = @()
+try {
+  $diskEv = @(Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=$since; ProviderName=$providers} -ErrorAction Stop)
+} catch {
+  $diskEv = @(Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=$since} -ErrorAction SilentlyContinue | Where-Object { $_.ProviderName -match '^(disk|storahci|stornvme|volmgr|Ntfs|partmgr|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-StorPort)' })
+}
+W ('disk/storage/WHEA events in window (all levels): ' + $diskEv.Count)
 foreach($g in ($diskEv | Group-Object { $_.ProviderName + ' | id=' + $_.Id + ' | lvl=' + $_.Level } | Sort-Object Count -Descending)){
   $first = ($g.Group | Sort-Object TimeCreated | Select-Object -First 1)
   $last = ($g.Group | Sort-Object TimeCreated | Select-Object -Last 1)
-  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $first.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $last.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $first 180))
+  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + (Get-FreshTag $last.TimeCreated) + ' | ' + $first.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $last.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $last 180))
 }
 W ''
 W '--- disk 153 / storahci / WHEA by date and disk number ---'
-$d153 = $diskEv | Where-Object { $_.ProviderName -eq 'disk' -and $_.Id -eq 153 }
-if($d153){
+$d153 = @($diskEv | Where-Object { $_.ProviderName -eq 'disk' -and $_.Id -eq 153 })
+if($d153.Count -gt 0){
   W ('disk 153 retry events: ' + $d153.Count)
   $byDay = $d153 | Group-Object { $_.TimeCreated.ToString('yyyy-MM-dd') } | Sort-Object Name
   foreach($g in $byDay){
@@ -99,11 +177,11 @@ if($d153){
   W ''
   W '  last 5 disk 153 samples:'
   foreach($e in ($d153 | Sort-Object TimeCreated | Select-Object -Last 5)){ W ('    ' + $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' | ' + (TrimMsg $e 200)) }
-} else { W 'disk 153 retry events: none' }
+} else { W 'disk 153 retry events: none in window' }
 W ''
-W '--- WHEA-Logger all events ---'
-$whea = $diskEv | Where-Object { $_.ProviderName -match 'WHEA' }
-if($whea){
+W '--- WHEA-Logger all events in window ---'
+$whea = @($diskEv | Where-Object { $_.ProviderName -match 'WHEA' })
+if($whea.Count -gt 0){
   foreach($e in ($whea | Sort-Object TimeCreated)){ W ('  ' + $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ' | id=' + $e.Id + ' | lvl=' + $e.LevelDisplayName + ' | ' + (TrimMsg $e 90)) }
 } else { W '  none' }
 W ''
@@ -126,8 +204,8 @@ foreach($p in $parts){
 }
 
 W ''
-W '================ DCOM DETAIL ================'
-$dcom = $sysE | Where-Object { $_.ProviderName -match 'DistributedCOM' }
+W ('================ DCOM DETAIL (last ' + $SinceDays + 'd) ================')
+$dcom = @($sysE | Where-Object { $_.ProviderName -match 'DistributedCOM' })
 W ('DCOM errors total: ' + $dcom.Count)
 foreach($g in ($dcom | Group-Object Id | Sort-Object Count -Descending)){
   W ('  id=' + $g.Name + ': ' + $g.Count)
@@ -159,30 +237,31 @@ foreach($k in ($clsid.Keys | Sort-Object { $clsid[$_].N } -Descending)){
 }
 
 W ''
-W '================ SCHANNEL / FIREWALL / SCM ================'
+W ('================ SCHANNEL / FIREWALL / SCM (last ' + $SinceDays + 'd) ================')
 foreach($pr in 'Schannel','Microsoft-Windows-Windows Firewall With Advanced Security','Service Control Manager','volsnap','Microsoft-Windows-DeviceAssociationService','Microsoft-Windows-WindowsUpdateClient'){
-  $x = $sysE | Where-Object { $_.ProviderName -eq $pr }
-  $xw = $sysW | Where-Object { $_.ProviderName -eq $pr }
+  $x = @($sysE | Where-Object { $_.ProviderName -eq $pr })
+  $xw = @($sysW | Where-Object { $_.ProviderName -eq $pr })
   W ('--- ' + $pr + ': errors=' + $x.Count + ' warnings=' + $xw.Count)
   $all = @($x) + @($xw)
   foreach($g in ($all | Group-Object Id | Sort-Object Count -Descending | Select-Object -First 8)){
     $f = ($g.Group | Sort-Object TimeCreated | Select-Object -First 1)
-    W ('    id=' + $g.Name + ': ' + $g.Count + 'x | ' + $f.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $f 200))
+    $l = ($g.Group | Sort-Object TimeCreated | Select-Object -Last 1)
+    W ('    id=' + $g.Name + ': ' + $g.Count + 'x | ' + $f.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $l.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $f 200))
   }
 }
 
 W ''
-W '================ APPLICATION ERRORS ================'
-$appE = Get-WinEvent -FilterHashtable @{LogName='Application'; Level=1,2}
-W ('total application errors/critical: ' + $appE.Count)
+W ('================ APPLICATION ERRORS (last ' + $SinceDays + 'd) ================')
+W ('total application errors/critical in window: ' + $appE.Count)
 foreach($g in ($appE | Group-Object { $_.ProviderName + ' | id=' + $_.Id } | Sort-Object Count -Descending | Select-Object -First 30)){
   $f = ($g.Group | Sort-Object TimeCreated | Select-Object -First 1)
   $l = ($g.Group | Sort-Object TimeCreated | Select-Object -Last 1)
-  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $f.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $l.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $f 170))
+  $kind = if (Test-Noise $f.ProviderName $f.Id) { 'NOISE' } else { 'SIGNAL' }
+  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $kind + ' | ' + (Get-FreshTag $l.TimeCreated) + ' | ' + $f.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $l.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $l 170))
 }
 W ''
 W '--- Application Error/Hang by exe ---'
-$crash = $appE | Where-Object { $_.ProviderName -in 'Application Error','Application Hang','Windows Error Reporting','.NET Runtime','Microsoft-Windows-Application Error' }
+$crash = @($appE | Where-Object { $_.ProviderName -in 'Application Error','Application Hang','Windows Error Reporting','.NET Runtime','Microsoft-Windows-Application Error' })
 $byExe = @{}
 foreach($e in $crash){
   $m = $e.Message
@@ -198,18 +277,18 @@ foreach($e in $crash){
   if($e.TimeCreated -gt $byExe[$key].Last){ $byExe[$key].Last = $e.TimeCreated }
 }
 foreach($k in ($byExe.Keys | Sort-Object { $byExe[$_].N } -Descending)){
-  W ('  ' + $byExe[$k].N + 'x | ' + $k + ' | ' + $byExe[$k].First.ToString('yyyy-MM-dd') + ' .. ' + $byExe[$k].Last.ToString('yyyy-MM-dd'))
+  W ('  ' + $byExe[$k].N + 'x | ' + $k + ' | ' + (Get-FreshTag $byExe[$k].Last) + ' | ' + $byExe[$k].First.ToString('yyyy-MM-dd') + ' .. ' + $byExe[$k].Last.ToString('yyyy-MM-dd'))
   W ('      ' + $byExe[$k].Sample)
 }
 
 W ''
-W '================ APPLICATION WARNINGS ================'
-$appW = Get-WinEvent -FilterHashtable @{LogName='Application'; Level=3}
-W ('total application warnings: ' + $appW.Count)
+W ('================ APPLICATION WARNINGS (last ' + $SinceDays + 'd) ================')
+W ('total application warnings in window: ' + $appW.Count)
 foreach($g in ($appW | Group-Object { $_.ProviderName + ' | id=' + $_.Id } | Sort-Object Count -Descending | Select-Object -First 20)){
   $f = ($g.Group | Sort-Object TimeCreated | Select-Object -First 1)
   $l = ($g.Group | Sort-Object TimeCreated | Select-Object -Last 1)
-  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $f.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $l.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $f 170))
+  $kind = if (Test-Noise $f.ProviderName $f.Id) { 'NOISE' } else { 'SIGNAL' }
+  W ('  ' + $g.Count + 'x | ' + $g.Name + ' | ' + $kind + ' | ' + (Get-FreshTag $l.TimeCreated) + ' | ' + $f.TimeCreated.ToString('yyyy-MM-dd') + ' .. ' + $l.TimeCreated.ToString('yyyy-MM-dd') + ' | ' + (TrimMsg $l 170))
 }
 
 $outPath = Join-Path $OutDir 'events_audit.txt'

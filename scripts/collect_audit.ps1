@@ -3,6 +3,8 @@ param(
 )
 $ErrorActionPreference = "SilentlyContinue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
+# Invariant culture makes numbers in CSV/JSON use a dot decimal separator (ru-RU would emit commas).
+[System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
 if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out-Null }
 $log = Join-Path $OutDir "collect_errors.log"
 if (Test-Path $log) { Remove-Item -LiteralPath $log -Force }
@@ -54,6 +56,31 @@ function Get-ExeMeta([string]$path) {
     return $obj
 }
 
+function Get-ServiceRegInfo([string]$name) {
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\' + $name
+    if (-not (Test-Path -LiteralPath $key)) { return $null }
+    $p = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    if (-not $p) { return $null }
+    $ip = ''
+    if ($p.PSObject.Properties['ImagePath']) { $ip = [string]$p.ImagePath }
+    $st = $null
+    if ($p.PSObject.Properties['Start']) { $st = $p.Start }
+    $ds = 0
+    if ($p.PSObject.Properties['DelayedAutoStart']) { $ds = [int]$p.DelayedAutoStart }
+    $sm = ''
+    if ($null -ne $st) {
+        switch ([int]$st) {
+            0 { $sm = 'Boot' }
+            1 { $sm = 'System' }
+            2 { $sm = 'Auto' }
+            3 { $sm = 'Manual' }
+            4 { $sm = 'Disabled' }
+            default { $sm = 'Unknown(' + $st + ')' }
+        }
+    }
+    return [pscustomobject]@{ ImagePath = $ip; StartMode = $sm; DelayedAutoStart = [bool]$ds; Key = $key }
+}
+
 function Resolve-ExePath([string]$cmd) {
     if ([string]::IsNullOrWhiteSpace($cmd)) { return "" }
     $c = [Environment]::ExpandEnvironmentVariables($cmd.Trim())
@@ -82,8 +109,8 @@ try {
     $hvci = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"
     $powerScheme = (& powercfg.exe /getactivescheme | Out-String).Trim()
     $powerList = (& powercfg.exe /list | Out-String).Trim()
-    $pfSet = Get-CimInstance Win32_PageFileSetting
-    $pfUse = Get-CimInstance Win32_PageFileUsage
+    $pfSet = @(Get-CimInstance Win32_PageFileSetting | Select-Object Name, InitialSize, MaximumSize)
+    $pfUse = @(Get-CimInstance Win32_PageFileUsage | Select-Object Name, AllocatedBaseSize, CurrentUsage, PeakUsage, TempPageFile)
     $disks = Get-PhysicalDisk | ForEach-Object {
         [pscustomobject]@{
             FriendlyName = $_.FriendlyName; MediaType = [string]$_.MediaType; BusType = [string]$_.BusType;
@@ -177,30 +204,47 @@ try {
     $logical = (Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
     if (-not $logical) { $logical = [Environment]::ProcessorCount }
     $t0 = Get-Date
-    $p0 = @{}
-    foreach ($p in Get-Process) { $p0[$p.Id] = $p }
+    # Snapshot CPU times as scalars: Process objects read .CPU live, so comparing two objects gives a zero delta.
+    $c0 = @{}
+    foreach ($p in Get-Process) {
+        try { if ($null -ne $p.CPU) { $c0[[int]$p.Id] = [double]$p.CPU } } catch { }
+    }
     $w0 = @{}
     foreach ($w in Get-CimInstance Win32_Process) { $w0[[int]$w.ProcessId] = $w }
+    $selfPids = New-Object 'System.Collections.Generic.HashSet[int]'
+    $curPid = [int]$PID
+    for ($i = 0; $i -lt 8 -and $curPid -gt 0; $i++) {
+        if (-not $selfPids.Add($curPid)) { break }
+        $wp = $w0[$curPid]
+        if (-not $wp) { break }
+        $pname = [string]$wp.Name
+        if ($pname -match '(?i)^(explorer|services|wininit|svchost|System|Idle|Registry)\.?exe?$') { break }
+        $curPid = [int]$wp.ParentProcessId
+    }
     Start-Sleep -Seconds 6
     $t1 = Get-Date
     $elapsed = ($t1 - $t0).TotalSeconds
+    $c1 = @{}
     $p1 = @{}
-    foreach ($p in Get-Process) { $p1[$p.Id] = $p }
+    foreach ($p in Get-Process) {
+        $p1[$p.Id] = $p
+        try { if ($null -ne $p.CPU) { $c1[[int]$p.Id] = [double]$p.CPU } } catch { }
+    }
     $w1 = @{}
     foreach ($w in Get-CimInstance Win32_Process) { $w1[[int]$w.ProcessId] = $w }
     $rows = New-Object System.Collections.ArrayList
     foreach ($pidKey in $p1.Keys) {
         $p = $p1[$pidKey]
         $w = $w1[$pidKey]
-        $prevP = $p0[$pidKey]
         $prevW = $w0[$pidKey]
         $path = ""
         if ($w -and $w.ExecutablePath) { $path = $w.ExecutablePath }
         elseif ($p.Path) { $path = $p.Path }
         $cpuPct = 0.0
-        if ($prevP -and $null -ne $p.CPU -and $null -ne $prevP.CPU) {
-            $cpuPct = (($p.CPU - $prevP.CPU) / $elapsed / $logical) * 100.0
-            if ($cpuPct -lt 0) { $cpuPct = 0 }
+        $ik = [int]$pidKey
+        if ($c0.ContainsKey($ik) -and $c1.ContainsKey($ik)) {
+            $dcpu = $c1[$ik] - $c0[$ik]
+            if ($dcpu -gt 0) { $cpuPct = ($dcpu / $elapsed / $logical) * 100.0 }
         }
         $rBps = 0.0; $wBps = 0.0; $rTot = 0.0; $wTot = 0.0
         if ($w) {
@@ -216,6 +260,7 @@ try {
         $meta = Get-ExeMeta $path
         $row = [pscustomobject]@{
             Name = $p.ProcessName; PID = $p.Id; ParentPID = $(if ($w) { $w.ParentProcessId } else { $null });
+            IsAuditProcess = $selfPids.Contains($ik);
             CPUPercent = [math]::Round($cpuPct, 2);
             WorkingSetMB = [math]::Round($p.WorkingSet64 / 1MB, 1);
             PrivateMB = [math]::Round($p.PrivateMemorySize64 / 1MB, 1);
@@ -235,7 +280,7 @@ try {
     }
     $csvPath = Join-Path $OutDir "processes.csv"
     $rows | Sort-Object CPUPercent -Descending | Export-Csv -NoTypeInformation -Encoding UTF8 -LiteralPath $csvPath
-    Write-Json ([ordered]@{ SampledAt = $t1.ToString("s"); ElapsedSeconds = [math]::Round($elapsed, 2); LogicalProcessors = $logical; ProcessCount = $rows.Count }) "processes_meta.json"
+    Write-Json ([ordered]@{ SampledAt = $t1.ToString("s"); ElapsedSeconds = [math]::Round($elapsed, 2); LogicalProcessors = $logical; ProcessCount = $rows.Count; SelfProcessIds = @($selfPids); Note = "Rows with IsAuditProcess=true are the audit/PowerShell process chain; exclude them when ranking real background load." }) "processes_meta.json"
 } catch { LogErr "PROCESSES" $_ }
 
 # ---------------- AUTOSTART ----------------
@@ -382,16 +427,29 @@ try {
     $services = Get-CimInstance Win32_Service
     foreach ($s in $services) {
         $pn = [string]$s.PathName
+        $startMode = [string]$s.StartMode
+        $regFb = $false
+        if ([string]::IsNullOrWhiteSpace($pn) -or $startMode -eq 'Unknown' -or [string]::IsNullOrWhiteSpace($startMode)) {
+            $fb = Get-ServiceRegInfo ([string]$s.Name)
+            if ($fb) {
+                if ([string]::IsNullOrWhiteSpace($pn) -and $fb.ImagePath) { $pn = $fb.ImagePath; $regFb = $true }
+                if (($startMode -eq 'Unknown' -or [string]::IsNullOrWhiteSpace($startMode)) -and $fb.StartMode) { $startMode = $fb.StartMode; $regFb = $true }
+            }
+        }
         if ($pn -match '(?i)^"?[a-z]:\\windows\\(system32|syswow64)\\') { continue }
         $exe = Resolve-ExePath $pn
         $meta = Get-ExeMeta $exe
+        $pathLen = $pn.Length
+        $pathWarn = ''
+        if ($pathLen -gt 3000) { $pathWarn = 'WARN: ImagePath length > 3000 (' + $pathLen + ')' }
         [void]$svcRows.Add([pscustomobject]@{
-            Name = $s.Name; DisplayName = $s.DisplayName; State = $s.State; StartMode = $s.StartMode;
+            Name = $s.Name; DisplayName = $s.DisplayName; State = $s.State; StartMode = $startMode;
             StartName = $s.StartName; PathName = $pn; Description = $s.Description; DelayedAutoStart = $s.DelayedAutoStart;
             Exe = $exe; Company = $(if ($meta) { $meta.Company } else { "" }); Product = $(if ($meta) { $meta.Product } else { "" });
             FileDescription = $(if ($meta) { $meta.Description } else { "" }); FileVersion = $(if ($meta) { $meta.FileVersion } else { "" });
             Signature = $(if ($meta) { $meta.Signature } else { "" }); Signer = $(if ($meta) { $meta.Signer } else { "" });
-            ExeExists = $(if ($meta) { $meta.Exists } else { $false })
+            ExeExists = $(if ($meta) { $meta.Exists } else { $false });
+            RegistryFallback = $regFb; ImagePathLength = $pathLen; ImagePathWarning = $pathWarn
         })
     }
     $drvRows = New-Object System.Collections.ArrayList
@@ -429,7 +487,23 @@ try {
             Signer = $(if ($meta) { $meta.Signer } else { "" })
         }
     })
-    $svcs = @(Get-CimInstance Win32_Service | Where-Object { ($_.Name -match $matchRegex) -or ($_.DisplayName -match $matchRegex) -or ($_.PathName -match $matchRegex) } | Select-Object Name, DisplayName, State, StartMode, PathName, Description, ProcessId)
+    $svcs = @(Get-CimInstance Win32_Service | Where-Object { ($_.Name -match $matchRegex) -or ($_.DisplayName -match $matchRegex) -or ($_.PathName -match $matchRegex) } | ForEach-Object {
+        $pn = [string]$_.PathName
+        $sm = [string]$_.StartMode
+        $regFb = $false
+        if ([string]::IsNullOrWhiteSpace($pn) -or $sm -eq 'Unknown') {
+            $fb = Get-ServiceRegInfo ([string]$_.Name)
+            if ($fb) {
+                if ([string]::IsNullOrWhiteSpace($pn) -and $fb.ImagePath) { $pn = $fb.ImagePath; $regFb = $true }
+                if (($sm -eq 'Unknown' -or [string]::IsNullOrWhiteSpace($sm)) -and $fb.StartMode) { $sm = $fb.StartMode; $regFb = $true }
+            }
+        }
+        [pscustomobject]@{
+            Name = $_.Name; DisplayName = $_.DisplayName; State = $_.State; StartMode = $sm; PathName = $pn;
+            Description = $_.Description; ProcessId = $_.ProcessId; ImagePathLength = $pn.Length;
+            RegistryFallback = $regFb
+        }
+    })
     $drvs = @(Get-CimInstance Win32_SystemDriver | Where-Object { ($_.Name -match $matchRegex) -or ($_.DisplayName -match $matchRegex) -or ($_.PathName -match $matchRegex) } | Select-Object Name, DisplayName, State, StartMode, PathName, Description)
     # Also look for known driver names that are not branded in name
     $drvExtra = @(Get-CimInstance Win32_SystemDriver | Where-Object { $_.Name -match '(?i)windivert|wintun|tun|proxifier|netfilter|ndisrd|vpn|wireguard|openvpn' } | Select-Object Name, DisplayName, State, StartMode, PathName, Description)
@@ -462,7 +536,7 @@ try {
             $evts = Get-WinEvent -FilterHashtable @{ LogName = $logName; Level = 1, 2, 3; StartTime = $since } -ErrorAction SilentlyContinue
             foreach ($e in $evts) {
                 $msg = [string]$e.Message
-                if ($msg -match $matchRegex -or $e.ProviderName -match $matchRegex -or $msg -match '(?i)nvlddmkm|WHEA|disk|nvme|stornvme|Kernel-Power|ndis|rt640|Realtek|tcpip|Dhcp|DNS Client|WinDivert|Event ID 41|Event ID 117|Event ID 153') {
+                if ($msg -match $matchRegex -or $e.ProviderName -match $matchRegex -or $e.ProviderName -match '(?i)^(disk|storahci|stornvme|volmgr|Ntfs|partmgr|Display|nvlddmkm|Microsoft-Windows-WHEA-Logger|Microsoft-Windows-StorPort|Netwtw\d*|Microsoft-Windows-NDIS|Microsoft-Windows-Dhcp-Client|Microsoft-Windows-DNS-Client)$' -or $msg -match '(?i)nvlddmkm|WHEA|disk|nvme|stornvme|Kernel-Power|ndis|rt640|Realtek|tcpip|Dhcp|DNS Client|WinDivert|Event ID 41|Event ID 117|Event ID 153') {
                     if ($evtLines.Count -lt 300) {
                         [void]$evtLines.Add(("{0} | {1} | {2} | {3} | {4}" -f $e.TimeCreated.ToString("s"), $logName, $e.LevelDisplayName, $e.ProviderName, (($msg -replace '\s+', ' ').Substring(0, [Math]::Min(500, ($msg -replace '\s+', ' ').Length)))))
                     }

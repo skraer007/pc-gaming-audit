@@ -2,6 +2,8 @@
 
 All actions only after explicit user approval and after a backup. The examples below come from the reference project; apply the *criteria* to the detected system, not the exact names/values, unless the same product/config is found.
 
+Fix order is risk-ranked by the Stage 1 evidence: critical health/BSOD/live-dump/crash/storage/driver → network (only if Karing/zapret/VPN is installed and evidenced) → startup/services/power/GPU → cosmetics → cleanup last. Never start with cleanup or network "quick wins" while fresh crash/dump/SMART evidence is unresolved. If a performance change has no baseline, record `UNVERIFIED` effect and get the user's decision.
+
 ## 1. Backup and rollback
 
 Folder: `_pc_audit/backup_YYYYMMDD/`.
@@ -39,16 +41,18 @@ General rule: never uninstall software in Stage 2; disabling a service/task/star
 - Similar fixes: ADB AppControl shortcut path corrected to the real exe found on disk.
 - Rebuild the icon cache only if the user reports stale/broken icons (stop Explorer, remove icon cache, restart Explorer). Back up shortcuts first.
 
-## 4. Cleanup (Recycle Bin only)
+## 4. Cleanup (last stage; evidence first)
 
-Reference project (via `SHFileOperation`, to Recycle Bin, not permanent):
+**Do not clean before diagnosis.** WER `ReportQueue`/`ReportArchive`, `LiveKernelReports`, `Minidump`, `CrashDumps` are evidence: run `audit_minidumps.ps1`/`audit_crashes.ps1` first (`audit_minidumps.ps1` archives `Report.wer` copies into `_pc_audit/wer_evidence/`). A cleaned WER queue can hide the main crash/LiveKernel root cause.
+
+**Recycle Bin may already contain the user's files.** Before any cleanup, enumerate what is already in the Recycle Bin and report it. Never recommend "empty the Recycle Bin" or clean it entirely; the user may have personal zip/exe files there. Delete only named items after itemized confirmation; prefer the Recycle Bin or a quarantine folder `_pc_audit/quarantine/` (copy first, then delete) so evidence can still be inspected. Irreversible deletion only with a separate confirmation after showing the exact list. Never touch personal documents/messengers. Do not clean game addon data the user relies on (e.g. TSM).
+
+Reference project candidates after evidence was parsed (via `SHFileOperation`, to Recycle Bin, not permanent):
 - old `LiveKernelReports\ResourceTimeout-*.dmp` (~1.7 GB);
 - old `C:\Windows\Minidump\*.dmp` after parsing bugcheck;
 - `C:\Windows\SoftwareDistribution\Download`;
 - `C:\Windows\Temp` and `%LOCALAPPDATA%\Temp` older than 7 days;
 - other clutter (~1.89 GB total).
-
-Rules: itemized list with sizes shown before deletion; user confirmation; Recycle Bin only (user empties it); permanent deletion only with a separate confirmation after showing the list. Never touch personal documents/messengers. Do not clean game addon data if the user relies on it (e.g. TSM in the reference project).
 
 ## 5. HDD and SMART (cable/port)
 

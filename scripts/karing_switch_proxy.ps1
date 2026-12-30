@@ -1,10 +1,14 @@
 param(
     [string]$OutDir = (Join-Path (Get-Location) '_pc_audit'),
     [string]$KaringDir = '',
-    [string]$BackupDir = ''
+    [string]$BackupDir = '',
+    [switch]$NoStart,
+    [switch]$AllowRunningApps,
+    [string[]]$GuardProcesses = @()
 )
 # Switches Karing from TUN mode to system-proxy mode (tun.enable=false).
 # Requires an elevated PowerShell. Makes a backup and rolls back on failure.
+$GuardProcesses = @($GuardProcesses | ForEach-Object { ([string]$_ -split '[,;]') } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot 'karing_common.ps1')
@@ -27,7 +31,11 @@ try {
     if (-not $dir) { throw 'Karing config dir not found.' }
     $settingPath = Join-Path $dir 'karing_setting.json'
     $corePath = Join-Path $dir 'service_core.json'
+    $klogPath = Join-Path $dir 'service_core.log'
+    $logStart = 0
+    if (Test-Path -LiteralPath $klogPath) { $logStart = (Get-Item -LiteralPath $klogPath).Length }
     W ('karing_dir=' + $dir)
+    W ('service_core_log_start_offset=' + $logStart)
 
     $utf8 = New-Object System.Text.UTF8Encoding($false)
     $raw = [IO.File]::ReadAllText($settingPath, [Text.Encoding]::UTF8)
@@ -40,6 +48,15 @@ try {
         W 'already in system-proxy mode (tun.enable=false, auto_set_system_proxy=true); nothing to change'
         $changed = $false
     } else {
+        if (-not $AllowRunningApps) {
+            $guarded = @(Get-RunningGuardedApps -ExtraNames $GuardProcesses)
+            if ($guarded.Count -gt 0) {
+                W ('running games/launchers/anticheats: ' + (Format-GuardedApps $guarded))
+                throw ('Games/launchers/anti-cheats are running: ' + (Format-GuardedApps $guarded) + '. Close them first, or pass -AllowRunningApps if you accept dropping their connections.')
+            }
+        } else {
+            W 'WARNING: AllowRunningApps is set; game/launcher processes will not block the switch.'
+        }
         if ($BackupDir) {
             if (Test-Path -LiteralPath (Join-Path $BackupDir 'karing_setting.json')) { $backupUsed = $BackupDir }
             else { $backupUsed = Backup-Karing -KaringDir $dir -OutRoot $OutDir }
@@ -91,10 +108,23 @@ try {
         W ('after patch: tun.enable=' + $j1.tun.enable + ' auto_set_system_proxy=' + $j1.proxy.auto_set_system_proxy)
         if (($j1.tun.enable -ne $false) -or ($j1.proxy.auto_set_system_proxy -ne $true)) { throw 'setting patch validation failed' }
 
-        W '--- starting Karing ---'
-        $exe = Get-KaringExePath
-        $startedVia = Start-KaringApp -ExePath $exe
-        W ('started_via=' + $startedVia)
+        if ($NoStart) {
+            W 'NoStart: skipping Karing start (add DIRECT rules, then run karing_add_direct.ps1 -Apply -Restart or start Karing manually)'
+        } else {
+            W '--- starting Karing ---'
+            $exe = Get-KaringExePath
+            $startedVia = Start-KaringApp -ExePath $exe
+            W ('started_via=' + $startedVia)
+        }
+    }
+
+    if ($NoStart) {
+        $jn = ([IO.File]::ReadAllText($settingPath, [Text.Encoding]::UTF8) | ConvertFrom-Json)
+        $kpNow = @(Get-Process -Name karing, karingService -ErrorAction SilentlyContinue)
+        W ('NoStart verification: tun.enable=' + $jn.tun.enable + ' auto_set_system_proxy=' + $jn.proxy.auto_set_system_proxy + ' karing_processes=' + $kpNow.Count)
+        W ('=== finished ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ok=True noStart=True ===')
+        Save
+        exit 0
     }
 
     $ok = $false
@@ -187,14 +217,25 @@ try {
             }
         } catch { W ('  api error: ' + $_.Exception.Message) }
     }
-    W '--- karing log tail (errors) ---'
-    $klog = Join-Path $dir 'service_core.log'
-    if (Test-Path -LiteralPath $klog) {
-        $tail = @(Get-Content -LiteralPath $klog -Tail 60 -ErrorAction SilentlyContinue)
-        foreach ($l in @($tail | Where-Object { $_ -match '(?i)error|failed|fatal|panic|refused|timeout' } | Select-Object -Last 15)) {
+    W '--- karing log (new lines since script start) ---'
+    if (Test-Path -LiteralPath $klogPath) {
+        $newText = ''
+        try {
+            $fs = [IO.File]::Open($klogPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            try {
+                if ($logStart -gt 0 -and $fs.Length -ge $logStart) { [void]$fs.Seek($logStart, [IO.SeekOrigin]::Begin) }
+                $sr = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)
+                $newText = $sr.ReadToEnd()
+                $sr.Close()
+            } finally { $fs.Close() }
+        } catch { W ('  log read error: ' + $_.Exception.Message) }
+        $lines = @($newText -split "`r?`n" | Where-Object { $_ })
+        $errs = @($lines | Where-Object { $_ -match '(?i)error|failed|fatal|panic|refused|timeout' })
+        W ('  new_lines=' + $lines.Count + ' | error_like=' + $errs.Count + ' | offset=' + $logStart)
+        foreach ($l in @($errs | Select-Object -Last 15)) {
             W ('  ' + $l.Substring(0, [math]::Min(220, $l.Length)))
         }
-    }
+    } else { W '  service_core.log not found' }
 
     if (-not $ok) {
         if (-not $changed) {

@@ -12,11 +12,15 @@ if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path 
 $out = New-Object 'System.Collections.Generic.List[string]'
 function W([string]$s) { $out.Add($s) }
 
+$script:SmartStatus = 'ok'
+$script:SmartError = ''
 function Get-SmartMap {
     $map = @{}
+    $script:SmartStatus = 'ok'
+    $script:SmartError = ''
     try {
-        $data = Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictData -ErrorAction Stop
-        foreach ($d in @($data)) {
+        $data = @(Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictData -ErrorAction Stop)
+        foreach ($d in $data) {
             $b = $d.VendorSpecific
             if (-not $b -or $b.Length -lt 362) { continue }
             $attrs = @{}
@@ -30,14 +34,20 @@ function Get-SmartMap {
             }
             $map[[string]$d.InstanceName] = $attrs
         }
-    } catch { W ('SMART read error: ' + $_.Exception.Message) }
+    } catch {
+        $script:SmartError = $_.Exception.Message
+        if ($script:SmartError -match '(?i)not supported|unsupported|not applicable|does not support|not implemented|invalid class|\u043d\u0435 \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u0438\u0432\u0430\u0435\u0442\u0441\u044f') { $script:SmartStatus = 'not_supported' }
+        elseif ($script:SmartError -match '(?i)access|denied|privilege|unauthorized|\u043e\u0442\u043a\u0430\u0437\u0430\u043d\u043e \u0432 \u0434\u043e\u0441\u0442\u0443\u043f\u0435') { $script:SmartStatus = 'access_denied' }
+        else { $script:SmartStatus = 'error' }
+    }
     return $map
 }
 
 W ('checked_at=' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 $pr = New-Object Security.Principal.WindowsPrincipal($id)
-W ('elevated=' + $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+$isAdmin = $pr.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+W ('elevated=' + $isAdmin)
 
 W '=== physical disks ==='
 foreach ($d in @(Get-PhysicalDisk)) {
@@ -58,7 +68,18 @@ foreach ($l in @(Get-CimInstance Win32_LogicalDisk)) {
 
 W '=== SMART attributes (WMI FailurePredictData) ==='
 $smart = Get-SmartMap
-if ($smart.Keys.Count -eq 0) { W '  none / access denied (run elevated) - UNVERIFIED' }
+if ($smart.Keys.Count -eq 0) {
+    W ('  WMI SMART status=' + $script:SmartStatus + $(if ($script:SmartError) { ' | error=' + $script:SmartError } else { '' }))
+    if ($script:SmartStatus -eq 'not_supported') {
+        W '  NVMe/unsupported device: WMI FailurePredictData is not applicable; use Get-StorageReliabilityCounter above - SMART attributes UNVERIFIED'
+    } elseif ($script:SmartStatus -eq 'access_denied') {
+        W '  access denied (run elevated) - UNVERIFIED'
+    } elseif ($isAdmin) {
+        W '  no SMART data returned by WMI (common for NVMe); storage reliability counters above are the available source - UNVERIFIED for SMART attributes'
+    } else {
+        W '  no SMART data returned (may need elevation or NVMe is not supported by WMI SMART) - UNVERIFIED'
+    }
+}
 foreach ($inst in $smart.Keys) {
     W ('  [' + $inst + ']')
     foreach ($k in @(5, 9, 12, 194, 196, 197, 198, 199)) {
@@ -70,16 +91,21 @@ foreach ($inst in $smart.Keys) {
 }
 
 W '=== storage/event summary ==='
-$sinceDt = $null
+$sinceDt = (Get-Date).AddDays(-30)
 if ($Since) { try { $sinceDt = [datetime]::Parse($Since) } catch { } }
-$sys = @(Get-WinEvent -FilterHashtable @{LogName='System'} -ErrorAction SilentlyContinue)
-if ($sinceDt) { $sys = @($sys | Where-Object { $_.TimeCreated -ge $sinceDt }) }
+$providers = @('disk','storahci','stornvme','volmgr','Ntfs','partmgr','Microsoft-Windows-WHEA-Logger','Microsoft-Windows-StorPort','Display','nvlddmkm')
+$sys = @()
+try {
+    $sys = @(Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=$sinceDt; ProviderName=$providers} -ErrorAction Stop)
+} catch {
+    $sys = @(Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=$sinceDt} -ErrorAction SilentlyContinue | Where-Object { ($_.ProviderName -in $providers) -or ($_.ProviderName -match 'nvlddmkm|WHEA') })
+}
 $d153 = @($sys | Where-Object { $_.ProviderName -eq 'disk' -and $_.Id -eq 153 })
 $s129 = @($sys | Where-Object { $_.ProviderName -eq 'storahci' -and $_.Id -eq 129 })
 $whea = @($sys | Where-Object { $_.ProviderName -match 'WHEA-Logger' })
 $tdr = @($sys | Where-Object { ($_.ProviderName -match 'nvlddmkm') -or ($_.Id -eq 4101) })
+W ('  window_since=' + $sinceDt.ToString('yyyy-MM-dd HH:mm:ss'))
 W ('  disk153_total=' + $d153.Count + ' storahci129_total=' + $s129.Count + ' whea_total=' + $whea.Count + ' nvlddmkm_or_4101_total=' + $tdr.Count)
-if ($sinceDt) { W ('  window_since=' + $sinceDt.ToString('yyyy-MM-dd HH:mm:ss')) }
 if ($d153.Count -gt 0) {
     $byDay = $d153 | Group-Object { $_.TimeCreated.ToString('yyyy-MM-dd') } | Sort-Object Name
     foreach ($g in $byDay) { W ('  disk153 ' + $g.Name + ': ' + $g.Count) }

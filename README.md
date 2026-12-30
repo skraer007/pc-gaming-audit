@@ -4,10 +4,12 @@
 
 A universal ZCode skill (plus PowerShell scripts) for **auditing and optimizing a Windows gaming PC** — any hardware, any games, any launchers.
 
-Two-stage workflow:
+Two-stage workflow with an evidence-first order:
 
-1. **Stage 1 — read-only audit.** Detects hardware, installed games/apps, startup, services, tasks, event logs, SMART/disk health, network, and optional Karing/zapret. Produces a compact report and a prioritized plan. Changes nothing.
+1. **Stage 1 — read-only audit.** Detects hardware, installed games/apps, startup, services, tasks, event logs (24h/7d/30d freshness), WER `ReportQueue`/`ReportArchive`, LiveKernelEvent/AppCrash, minidumps, crashes, SMART/disk health, network, and optional Karing/zapret. Produces a compact report and a risk-ranked plan. Changes nothing.
 2. **Stage 2 — approved fixes.** Runs only after explicit user permission, backs up everything to `_pc_audit/backup_YYYYMMDD/`, verifies each change, and provides rollback.
+
+At the start the skill asks whether to begin with **health/errors diagnostics** (recommended) or with the **optimization/performance** audit — but the mandatory read-only health gate (events/WER/dumps/crashes/SMART) always runs before any cleanup or fix. Fixes are ordered by evidence: critical health → network → performance → cosmetics → cleanup last. WER/dump evidence is archived before anything is cleaned, and the Recycle Bin's pre-existing contents are listed before any cleanup (never "empty the bin").
 
 No game titles, GPU vendors, drive layouts, or VPN tools are assumed. If Karing/zapret are not installed, their steps are skipped.
 
@@ -72,11 +74,14 @@ Paste into a new ZCode chat:
 ```text
 Use the pc-gaming-audit skill.
 
-First run a full read-only audit: detect my hardware and installed games/apps yourself and show me the lists.
+Start with a read-only audit. First detect my hardware and installed games/apps and show me the lists.
+Ask me whether to start with errors/health diagnostics (recommended) or with the optimization/performance audit.
 Do not assume I have Steam, Battle.net, Karing, or zapret — check what is actually installed and skip any missing modules.
+Always collect the health evidence (events, WER/dumps, crashes, SMART) before any cleanup or fix.
 Protected apps: <list apps you do not want closed or changed, or "none">.
 Stage 2: <"not allowed yet — show me the plan first" or "allowed after I approve the plan">.
 If any game or launcher is running, do read-only checks only.
+After each large stage, save progress to _pc_audit/progress.md and tell me to run /compact.
 
 Reply in <your language>.
 ```
@@ -86,11 +91,14 @@ Reply in <your language>.
 ```text
 Используй скилл pc-gaming-audit.
 
-Сначала сделай полный аудит в режиме только чтения: железо и установленные игры/программы определи сам и покажи списки.
+Начни с аудита в режиме только чтения: железо и установленные игры/программы определи сам и покажи списки.
+Спроси меня, с чего начать: с разбора ошибок/здоровья (рекомендую) или с оптимизации/производительности.
 Не предполагай, что у меня есть Steam, Battle.net, Karing или zapret — проверь, что реально установлено, и пропускай отсутствующие модули.
+Сначала обязательно собери данные о здоровье (события, WER/дампы, краши, SMART) — и только потом что-либо чисти или исправляй.
 Защищённые приложения: <перечисли, что нельзя закрывать и менять, или «нет»>.
 Этап 2: <«пока нельзя — сначала покажи план» или «можно после согласования плана»>.
 Если сейчас запущена игра или лаунчер — выполняй только чтение.
+После каждого крупного этапа сохраняй прогресс в _pc_audit/progress.md и напоминай мне выполнить /compact.
 
 Отвечай на русском.
 ```
@@ -99,15 +107,20 @@ Reply in <your language>.
 
 - Run ZCode **as administrator** if you want approved Stage 2 actions to run without separate UAC prompts (backups are still made).
 - Run ZCode normally if you prefer maximum control: the skill must ask you to confirm **every** action that needs administrator rights and launch it via UAC one at a time. Some audit data (SMART, Secure Boot, etc.) will be `UNVERIFIED`.
+- Karing/zapret scripts refuse to restart while games/launchers/anti-cheats are running unless you explicitly accept the risk.
+
+### Context and `/compact`
+
+Raw logs stay in `_pc_audit/`. After each large stage the skill writes a compact `_pc_audit/progress.md` (stage, findings, decisions, backups, next step) and asks you to run **`/compact`** — this keeps the chat context small. After compaction or in a new chat, the skill resumes from `progress.md` and the reports.
 
 ## What it checks
 
 - **Hardware:** desktop/laptop, CPU vendor/model/cores, board/BIOS, RAM modules/speed, GPU(s)/drivers/vendors, physical disks and media types, drive mapping, displays, network adapters, power/battery.
-- **Installed software and games:** launchers, Steam/Epic/GOG/Ubisoft/Riot/EA game folders, XboxGames, registry uninstall entries, Start Menu shortcuts. Any game (Valorant, Apex, Dota, single-player, etc.) without hardcoded lists.
-- **Windows state:** processes, startup (Run/RunOnce/StartupApproved), scheduled tasks, services/drivers, power plan, HAGS/VBS/HVCI, Secure Boot, network routes/DNS/proxy.
-- **Events and health:** BSOD bugchecks, Kernel-Power, disk 153 / storahci 129, WHEA CPER parser, nvlddmkm/TDR, DNS-Client, SCM/Firewall/DCOM/Application errors, SMART attributes, optional read-only attr199 test.
-- **Performance baseline:** LatencyMon / PresentMon / HWiNFO guidance, 1% low frame-time math.
-- **Optional Karing/zapret:** only when installed. Inspect TUN vs system proxy, optionally switch Karing to system proxy, add generic DIRECT rules for user-selected apps/games (or optional presets), verify via `service_core.json` and `/connections`; zapret filter/exclusion checks.
+- **Installed software and games:** launchers, Steam/Epic/GOG/Ubisoft/Riot/EA game folders, XboxGames, publisher uninstall entries, Start Menu shortcuts. Any game (Valorant, Apex, Dota, single-player, etc.) without hardcoded lists; each game shows its detection source.
+- **Windows state:** processes (scalar CPU deltas, audit-process flag), startup (Run/RunOnce/StartupApproved), scheduled tasks, services/drivers (registry fallback for very long ImagePath), power plan, HAGS/VBS/HVCI, Secure Boot, network routes/DNS/proxy.
+- **Events and health:** 24h/7d/30d freshness windows, stale/noise classification, recurring top, BSOD bugchecks, Kernel-Power, minidumps, WER `ReportQueue`/`ReportArchive` LiveKernelEvent/AppCrash/BEX64, USBXHCI-Operational ID 50, disk 153 / storahci 129, WHEA CPER parser, nvlddmkm/TDR, DNS-Client, SCM/Firewall/DCOM/Application errors, SMART attributes (NVMe not-supported vs access-denied), optional read-only attr199 test; WER `Report.wer` evidence archived before cleanup.
+- **Performance baseline:** LatencyMon / PresentMon / HWiNFO guidance, 1% low frame-time math; missing baseline is reported as `UNVERIFIED` for performance changes.
+- **Optional Karing/zapret:** only when installed. Inspect TUN vs system proxy, optionally switch Karing to system proxy (`-NoStart` to combine with rules and restart once), add generic DIRECT rules for user-selected apps/games (or optional presets), verify via `service_core.json` and `/connections`; `audit_zapret.ps1` read-only checks (ImagePath, raw filter, exclusions, endpoint coverage) and `zapret_apply.ps1` with backup/rollback/guard. Running games/launchers/anti-cheats block restarts.
 
 ## Repository structure
 
@@ -126,15 +139,18 @@ pc-gaming-audit/
     ├── collect_audit.ps1        # system/processes/startup/tasks/services/events
     ├── audit_hardware.ps1       # compact vendor-neutral hardware summary
     ├── audit_apps.ps1           # launchers, games, programs, shortcuts
-    ├── audit_events.ps1         # deep event log analysis
-    ├── audit_minidumps.ps1      # dumps/WER + bugcheck parsing
+    ├── audit_events.ps1         # event log audit: 24h/7d/30d, fresh/stale, noise, recurring
+    ├── audit_minidumps.ps1      # bugchecks, WER queue/archive LiveKernelEvent, timeline
+    ├── audit_crashes.ps1        # Application Error/Hang, WER AppCrash/BEX64, CrashDumps
     ├── audit_whea.ps1           # WHEA CPER parser + nvlddmkm events
     ├── audit_disks.ps1          # SMART/disks/events + optional read test
+    ├── audit_zapret.ps1         # read-only zapret inspection + conflicts
+    ├── zapret_apply.ps1         # zapret list/ImagePath changes with backup/rollback/guard
     ├── karing_inspect.ps1       # read-only Karing inspection
-    ├── karing_common.ps1        # shared Karing helpers
+    ├── karing_common.ps1        # shared Karing helpers + running-app guard
     ├── karing_backup.ps1        # Karing/proxy/state backup
-    ├── karing_switch_proxy.ps1  # TUN → system proxy with backup/rollback
-    └── karing_add_direct.ps1    # generic DIRECT rules (+ optional presets)
+    ├── karing_switch_proxy.ps1  # TUN → system proxy (-NoStart, guard, backup/rollback)
+    └── karing_add_direct.ps1    # generic DIRECT rules (+ optional presets, guard)
 ```
 
 ## Requirements and limits
@@ -143,7 +159,8 @@ pc-gaming-audit/
 - No installation of Karing/zapret/games is performed.
 - BIOS-level settings (XMP/EXPO, FCLK, Resizable BAR, PBO/CPPC, AGESA) are usually not readable from Windows and are reported as `UNVERIFIED`.
 - Without admin rights some audit data and most Stage 2 actions require per-action user confirmation.
-- Raw data is written to `_pc_audit/`; the chat report stays compact.
+- Raw data is written to `_pc_audit/`; the chat report stays compact. Run `/compact` when the skill asks after a large stage.
+- Cleanup never happens before evidence collection/archiving; the pre-existing Recycle Bin contents are listed before any cleanup.
 
 ## License
 

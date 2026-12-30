@@ -3,25 +3,32 @@
 Save everything to `_pc_audit/`. Never paste raw JSON/CSV/logs into chat — only summaries.
 If a command is unavailable or access is denied, write `UNVERIFIED` and the reason.
 
+**Order:** Stage 0 `audit_hardware.ps1` + `audit_apps.ps1` → show detected games/launchers → ask user route (health-first vs optimization-first/full), priorities, protected apps, Stage 2 permission → run the mandatory **health gate first** (`audit_events`, `audit_minidumps`, `audit_crashes`, `audit_whea`, `audit_disks`) → report/plan → only then optimization audit (`collect_audit`, Karing/zapret, baseline). Never clean files/WER/dumps or fix network before the health gate evidence is parsed and archived. Update `_pc_audit/progress.md` and ask the user to run `/compact` after each large stage.
+
 ## 0. Artifacts
 
 | File | Contents |
 |---|---|
-| `system.json` | OS, CPU, board, BIOS, GPU, RAM, disks, volumes, power, Game Mode, HAGS, VBS/HVCI, Secure Boot, adapters, IP, DNS, routes |
+| `system.json` | OS, CPU, board, BIOS, GPU, RAM, disks, volumes, power, Game Mode, HAGS, VBS/HVCI, Secure Boot, adapters, IP, DNS, routes (compact PageFile fields) |
 | `hardware_summary.txt` | compact vendor-neutral hardware summary from `audit_hardware.ps1` |
-| `processes.csv` | process snapshot: CPU% (delta), RAM, IO, path, signature |
+| `processes.csv` | process snapshot: scalar CPU% delta, RAM, IO, path, signature, `IsAuditProcess` flag; numbers in invariant (dot) format |
+| `processes_meta.json` | sample window, logical CPUs, `SelfProcessIds` (exclude `IsAuditProcess=true` from background ranking) |
 | `autostart.json` | Run/RunOnce, StartupApproved, Startup folders, Win32_StartupCommand |
 | `tasks.json` | non-Microsoft tasks: triggers, actions, run level, last result |
-| `services.json` | third-party services and kernel drivers |
-| `karing_zapret.json` | Karing/zapret/VPN processes, services, drivers, ports, connections, config dirs, related events |
-| `apps_games.json/.txt` | launchers, game libraries, game folders, installed programs, Start Menu shortcuts |
-| `events_audit.txt` | BSOD, Kernel-Power, disk153/storahci129/WHEA, DCOM, SCM, Firewall, Application |
-| `disks_audit.txt` | physical disks, reliability, SMART attributes, events, optional read test |
-| `minidumps_audit.txt` | BugCheck/Kernel-Power, minidump headers, LiveKernel/WER |
+| `services.json` | third-party services and kernel drivers; `RegistryFallback`, `ImagePathLength`, `ImagePathWarning` for long ImagePath |
+| `karing_zapret.json` | Karing/zapret/VPN processes, services (with registry fallback), drivers, ports, connections, config dirs, related events |
+| `apps_games.json/.txt` | launchers, game libraries, game folders, publisher uninstall games, installed programs, Start Menu shortcuts; `Source` shown |
+| `events_audit.txt` | 24h/7d/30d windows, freshness (`FRESH`/`RECENT`/`STALE`), `NOISE`, top fresh&recurring, USBXHCI-Operational ID 50, disk153/storahci129/WHEA, DCOM, SCM, Firewall, Application |
+| `disks_audit.txt` | physical disks, reliability, SMART attributes (not_supported vs access_denied), bounded-window events, optional read test |
+| `minidumps_audit.txt` | BugCheck/Kernel-Power, minidump headers (0x1000007E normalized), WER ReportQueue/Archive LiveKernelEvent + AppCrash, USBXHCI ID 50 correlation, ±N-min timeline |
+| `crashes_audit.txt` | Application Error 1000 / Hang 1002, WER AppCrash/BEX64, CrashDumps |
 | `whea_audit.txt` | WHEA-Logger CPER sections/types/severity, nvlddmkm |
+| `zapret_audit.txt` | zapret service ImagePath/flags, WinDivert, exclusion lists, Karing TUN/endpoint coverage, events |
 | `karing_inspect.txt` | Karing mode, configs, rules, routes/DNS/proxy, API `/connections` |
+| `wer_evidence/` | archived copies of `Report.wer` from WER ReportQueue/ReportArchive (before any cleanup) |
 | `latencymon.txt` | LatencyMon presence/reports (or NOT FOUND) |
 | `report.md` | compact stage 1 report |
+| `progress.md` | stage/state for `/compact` and resuming (update after each large stage) |
 
 ## 1. M1 — system, hardware, power, security
 
@@ -66,10 +73,10 @@ In `powercfg /q` look at: `PROCTHROTTLEMIN/MAX`, `PERFBOOSTMODE`, `PERFBOOSTPOL`
 
 ## 2. M2 — processes
 
-Take 3 samples over 6–10 seconds using `Get-Process` CPU deltas and `Win32_Process` IO (as in `collect_audit.ps1`). For each process: Name, PID, ParentPID, CPUPercent (delta / elapsed / logicalCPU * 100), WorkingSetMB, PrivateMB, IORead/Write MB/s, Handles, Threads, Path, Company, Product, Description, FileVersion, Signature, Signer.
+Take scalar CPU-time snapshots at t0/t1 (store `[double]$p.CPU`, not Process objects — `.CPU` is live and comparing two objects yields 0) plus `Win32_Process` IO, as in `collect_audit.ps1`. For each process: Name, PID, ParentPID, `IsAuditProcess`, CPUPercent (delta / elapsed / logicalCPU * 100), WorkingSetMB, PrivateMB, IORead/Write MB/s, Handles, Threads, Path, Company, Product, Description, FileVersion, Signature, Signer. CSV numbers use invariant culture (dot decimals).
 
 Interpretation:
-- exclude audit artifacts (the agent, PowerShell, Task Manager) from "background load";
+- exclude rows with `IsAuditProcess=true` from "background load" (the audit/PowerShell process chain is listed in `processes_meta.json`);
 - mark games/anti-cheat `protect`;
 - unsigned processes or processes in Temp/Downloads — `review`, check path and identity;
 - heavy background apps (addon managers, browsers, launchers) — `disable-candidate` only if not protected.
@@ -82,7 +89,7 @@ Sources:
 - `StartupApproved\Run`, `Run32`, `RunOnce`, `StartupFolder` (HKCU/HKLM) — byte 02/06 = enabled, 03/07 = disabled;
 - user and Common Startup folders;
 - `Get-ScheduledTask` (non-Microsoft), `Get-ScheduledTaskInfo` (LastRunTime/LastTaskResult), XML of relevant tasks;
-- `Get-CimInstance Win32_Service` (non-system paths) and `Win32_SystemDriver` (non-Microsoft).
+- `Get-CimInstance Win32_Service` (non-system paths) and `Win32_SystemDriver` (non-Microsoft). If `PathName` is empty or `StartMode=Unknown` (long ImagePath, e.g. zapret), fall back to `HKLM\SYSTEM\CurrentControlSet\Services\<Name>` registry values `ImagePath`/`Start`/`DelayedAutoStart`; warn when `ImagePathLength > 3000`.
 
 Classification:
 - `keep` — Steam, GPU/audio/network, needed games;
@@ -138,7 +145,7 @@ What to look for:
 | `DistributedCOM` 10016 | DCOM access denied | inspect CLSID/APPID; usually noise unless it breaks an app |
 | `Application Error`/`Application Hang`/WER | app crashes | group by exe/dates; look for correlation |
 
-Group by `ProviderName + Id`, show count, first/last time, sample message (trim to ~200 chars). For user symptoms (disconnect, freeze, BSOD), search a ±10 minute window and correlate with Karing/launcher/game logs.
+Use bounded windows (`StartTime`, default last 30 days) and report 24h/7d/30d counts; group by `ProviderName + Id`, show count, first/last time, fresh/stale tag, noise tag (DCOM 10016, Firewall 2042, .NET 1022), sample message (trim to ~200 chars). Top fresh & recurring (count >=3) should exclude stale/noise. `audit_events.ps1` reads `Microsoft-Windows-USB-USBXHCI-Operational` Event ID 50; `audit_minidumps.ps1` parses WER `ReportQueue` + `ReportArchive` `Report.wer` (UTF-16LE) for `LiveKernelEvent` codes (0x144=USBXHCI, 0x15e=NDIS, etc.), AppCrash/BEX64, bugcheck variants (0x1000007E → 0x7E class), minidump headers, and builds a ±2-minute timeline/correlation; `audit_crashes.ps1` aggregates Application Error 1000/Hang 1002 and CrashDumps. For user symptoms (disconnect, freeze, BSOD), correlate the timeline with Karing/launcher/game logs. Archive WER `Report.wer` (`_pc_audit/wer_evidence/`) before any cleanup; never clean `ReportQueue`/`LiveKernelReports`/`Minidump` before parsing.
 
 Game logs: many games buffer logs and flush on exit; read after exit. Look for socket errors, disconnect/reconnect, proxy switching. Launcher logs: `Disconnected`, `ERROR_NETWORK_MODULE_SOCKET_CLOSED`, `Proxies detected`.
 
@@ -147,6 +154,7 @@ Game logs: many games buffer logs and flush on exit; read after exit. Look for s
 Run `scripts/audit_disks.ps1` (elevated for SMART). Key points:
 - `Get-PhysicalDisk | Get-StorageReliabilityCounter`: Health, Wear, Temperature, PowerOnHours, Read/WriteErrorsTotal/Uncorrected;
 - `MSStorageDriver_FailurePredictData`: attributes 5 (Reallocated), 9 (PowerOnHours), 12, 194 (Temperature), 196, 197 (Pending), 198 (Uncorrectable), 199 (UDMA CRC);
+- `audit_disks.ps1` distinguishes `not_supported` (common for NVMe WMI SMART) from `access_denied`; for NVMe rely on `Get-StorageReliabilityCounter` and mark SMART attributes `UNVERIFIED`. Event queries are bounded by `StartTime` (default 30 days) and provider filter, not the whole System log;
 - HDD: attr199 (UDMA CRC) counts cable/port errors. If growing along with `disk 153`/`storahci 129`: replace SATA cable, check seating, try the same or another port; after replacement run a read-only test (4 GB or 10 min), compare attr199 before/after (delta must be 0) and confirm no new `disk 153`/`storahci 129`/WHEA;
 - NVMe/SSD: health/wear/temp, free space; do not move games to HDD.
 
@@ -185,13 +193,14 @@ Check: all monitors active, native resolution/refresh, G-Sync/FreeSync, HDR/ACM 
 
 Run `scripts/audit_apps.ps1` (and `scripts/audit_hardware.ps1` for the hardware summary). It reads:
 - registry uninstall keys (HKLM 64/32, HKCU): DisplayName, version, publisher, install location, size;
-- launchers: Steam, Epic, Battle.net, EA app/Origin, Ubisoft Connect, GOG Galaxy, HoYoPlay, Riot Client (paths + running processes);
+- launchers: Steam, Epic (Program Files and Program Files (x86), Win64 and Win32 paths; plus uninstall registry InstallLocation), Battle.net, EA app/Origin, Ubisoft Connect, GOG Galaxy, HoYoPlay, Riot Client (paths + running processes);
 - Steam libraries via `libraryfolders.vdf` and `appmanifest_*.acf` (appid, name, path, size);
 - Epic manifests (`C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item`);
 - GOG and Ubisoft registry install keys;
 - `C:\XboxGames`;
+- games from uninstall registry entries of game publishers (Blizzard/EA/Rockstar/etc., excluding launchers/anti-cheat/redistributables) — catches titles outside launcher manifest folders (e.g. Overwatch in Program Files (x86));
 - generic game folders on fixed drives (`<drive>:\Games`, `Game`, `XboxGames`, `Riot Games`, `Epic Games`, `GOG Games`, `EA Games`, `Ubisoft`, `SteamLibrary\steamapps\common`) — lists subfolders, sample exes, markers (`.build.info`, `_retail_`, `Data`, `Content`, `Game`);
-- Start Menu shortcuts with targets/existence.
+- Start Menu shortcuts with targets/existence. Each game entry includes `Source` (detection source).
 
 Use the output to build the game/launcher list, check SSD vs HDD placement, and find broken shortcuts. If a platform is missing, inspect its own config or ask the user; mark unknown paths `UNVERIFIED`. Do not hardcode game names.
 
@@ -213,4 +222,4 @@ Use the output to build the game/launcher list, check SSD vs HDD placement, and 
 
 ## 12. M12 — clutter and cleanup (report only)
 
-Measure: `C:\Windows\LiveKernelReports`, `C:\Windows\Minidump`, `C:\Windows\MEMORY.DMP`, `C:\Windows\SoftwareDistribution\Download`, `%LOCALAPPDATA%\Temp`, `C:\Windows\Temp` (>7 days), Recycle Bin, old installers, duplicates in Downloads. Deletion is itemized with confirmation, to the Recycle Bin; user empties it. Do not touch personal documents/messengers.
+Measure: `C:\Windows\LiveKernelReports`, `C:\Windows\Minidump`, `C:\Windows\MEMORY.DMP`, `C:\Windows\SoftwareDistribution\Download`, `%LOCALAPPDATA%\Temp`, `C:\Windows\Temp` (>7 days), Recycle Bin, old installers, duplicates in Downloads. Report only: this is not a cleanup step. Archive WER `Report.wer` copies (`audit_minidumps.ps1`) and list the pre-existing contents of the Recycle Bin before any cleanup. Deletion is itemized, named, and confirmed; use the Recycle Bin or `_pc_audit/quarantine/` — never empty the whole Recycle Bin; irreversible deletion needs separate confirmation after showing the list. Do not touch personal documents/messengers.

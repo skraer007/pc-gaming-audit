@@ -85,6 +85,11 @@ Rollback:
 
 Script: `scripts/karing_switch_proxy.ps1` (elevated PowerShell; backs up, patches `karing_setting.json`, restarts Karing, verifies, rolls back on failure). If already in system-proxy mode, it only verifies.
 
+- **Running-app guard:** the script refuses to switch while a game/launcher/anti-cheat is running (Steam, Battle.net, Epic, Riot, HoYoPlay, Vanguard/EAC/BattlEye, game library paths, etc.; extend with `-GuardProcesses "name.exe"`). Close them first. `-AllowRunningApps` bypasses only if the user explicitly accepts dropped connections.
+- **One restart with DIRECT rules:** use `-NoStart` (stop, patch, leave Karing stopped) and then `karing_add_direct.ps1 ... -Apply -Restart` (starts and verifies once). Without rules, run the switch normally.
+- **Log filtering:** the script reads only `service_core.log` bytes appended after script start; old errors from previous sessions are not shown. Output reports `new_lines` and `error_like` counts.
+- **No direct rule:** if already proxy mode, it only verifies and does not restart Karing.
+
 Manual order:
 
 1. Ensure games/launchers are closed. Never switch network while a game is running.
@@ -126,7 +131,20 @@ Manual order:
 
 ## 4. DIRECT rules
 
-Editor: `scripts/karing_add_direct.ps1`. Default is dry-run. `-Apply` writes (Karing must be stopped); `-Apply -Restart` stops Karing, writes, starts and verifies; a backup is made before writing. `-Apps Auto` (default) adds only groups for detected apps; override with `-Apps Steam,BattleNet,HoYo,YouTube,Loopback` or `-Apps All`.
+Editor: `scripts/karing_add_direct.ps1`. Default is dry-run. `-Apply` writes (Karing must be stopped); `-Apply -Restart` stops Karing (if running), writes, starts and verifies; a backup is made before writing. `-Apps Auto` (default) adds only groups for detected apps; override with `-Apps Steam,BattleNet,HoYo,YouTube,Loopback` or `-Apps All`.`-Processes` and `-Domains` accept comma/semicolon-separated strings (also when invoked via `powershell -File`). `-Apply` refuses to run while games/launchers/anti-cheats are active unless the user explicitly accepts `-AllowRunningApps`; do not bypass while a game is running.
+
+**Anti-cheat game example (Riot/VALORANT):** change only Karing routing, never game/anti-cheat files, and only with the game closed:
+```powershell
+# dry run
+karing_add_direct.ps1 -Apps None -AppName "Valorant" `
+  -Processes "VALORANT.exe,VALORANT-Win64-Shipping.exe,RiotClientServices.exe,RiotClientUx.exe,RiotClientUxRender.exe,Riot Client.exe" `
+  -Domains "riotgames.com,riotcdn.net,playvalorant.com,leagueoflegends.com"
+# apply: Karing stops, rules are written, Karing starts and verifies
+karing_add_direct.ps1 -Apps None -AppName "Valorant" `
+  -Processes "VALORANT.exe,VALORANT-Win64-Shipping.exe,RiotClientServices.exe,RiotClientUx.exe,RiotClientUxRender.exe,Riot Client.exe" `
+  -Domains "riotgames.com,riotcdn.net,playvalorant.com,leagueoflegends.com" -Apply -Restart
+```
+If Karing is already stopped from `karing_switch_proxy.ps1 -NoStart`, run the second command with `-Apply -Restart`: it will start Karing once and verify.
 
 ### `karing_routing_group.json` structure
 
@@ -229,6 +247,11 @@ If no target apps are installed, `-Apps Auto` adds only loopback (or nothing if 
 
 Typical folder: `C:\Zapret2\zapret-discord-youtube-*`. Service `zapret`, process `winws2.exe`, WinDivert driver. In the project the service was Running and did not listen on ports.
 
+**Bundled scripts:**
+- `scripts/audit_zapret.ps1 -OutDir _pc_audit` — read-only: service registry ImagePath (length >3000 warning, sections, `--wf-raw-filter`, `--wf-tcp/udp-out`, GameFilter/port 12), WinDivert/winws, `lists\ipset-exclude-user.txt` and `lists\list-exclude-user.txt`, Karing TUN subnet and active VPN endpoint coverage (from `service_core.json` `route.final` → outbound server), installed Battle.net/HoYo domain exclusions, CAPI2 513/SCM/Application errors. It searches the folder root for `lists` (falls back to candidates) and exits with `zapret: not found` when absent.
+- `scripts/zapret_apply.ps1` — dry-run by default; `-Apply` requires elevation, makes `backup_YYYYMMDD\zapret_HHmmss` (service.reg + list copies + imagepath_before.txt), guards against running games/launchers/anti-cheats (`-AllowRunningApps` only with user consent), appends missing `-AddExcludeIps`/`-AddExcludeDomains` entries, optionally replaces the ImagePath (`-SetImagePath`), restarts the service with `-Restart`, verifies service state, winws process CommandLine, WinDivert and curl, and rolls back on failure.
+- For structural ImagePath changes (shorten, add/change `--wf-raw-filter`, remove GameFilter/port 12) the agent prepares and validates the exact string, tests dry-run, then uses `-SetImagePath`/`-Restart` or edits with a backup; never change several variables at once.
+
 Check/configure after backing up configs and `sc qc zapret` / service registry:
 
 1. Service `ImagePath` must not exceed the Windows command-line limit (~4096 chars for CreateProcess; project shortened 4044 → 3213).
@@ -240,6 +263,8 @@ Check/configure after backing up configs and `sc qc zapret` / service registry:
 7. In system-proxy mode Karing serves proxied apps and zapret handles direct traffic. Exclude the Karing VPN endpoint IP from zapret to avoid loops. Do not disable zapret during a game.
 
 To test Karing+zapret conflict, use a one-variable test: temporarily stop zapret for one game session (with consent), compare LatencyMon/1% low, restore it.
+
+**Order:** run `audit_zapret.ps1` (read-only) before any fix; archive WER/Report.wer evidence (`audit_minidumps.ps1`) before any cleanup; apply list/ImagePath changes only after Stage 2 approval, one variable at a time, with backup and verification. If Karing/zapret is not installed, skip section 5 entirely.
 
 ## 6. Game and launcher behavior
 

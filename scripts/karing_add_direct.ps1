@@ -6,7 +6,9 @@ param(
     [string[]]$Processes = @(),
     [switch]$Apply,
     [switch]$AllowRunning,
-    [switch]$Restart
+    [switch]$Restart,
+    [switch]$AllowRunningApps,
+    [string[]]$GuardProcesses = @()
 )
 # Adds DIRECT routing groups to Karing.
 # Generic: use -AppName "Valorant" -Processes "VALORANT-Win64-Shipping.exe" -Domains "riotgames.com"
@@ -14,6 +16,9 @@ param(
 # -Apps Auto detects installed presets and adds only those.
 # Default is a dry run. With -Apply it writes configs and makes a backup first.
 # Karing must be stopped while applying (otherwise it may overwrite the files).
+$Domains = @($Domains | ForEach-Object { ([string]$_ -split '[,;]') } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$Processes = @($Processes | ForEach-Object { ([string]$_ -split '[,;]') } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$GuardProcesses = @($GuardProcesses | ForEach-Object { ([string]$_ -split '[,;]') } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot 'karing_common.ps1')
@@ -250,6 +255,13 @@ Write-Output ('diversion_entries=' + @($su.diversion_group).Count + ' | ' + ((@(
 if (-not $Apply) {
     Write-Output 'DRY RUN: nothing written. Re-run with -Apply after stopping Karing.'
     exit 0
+}
+
+if (-not $AllowRunningApps) {
+    $guarded = @(Get-RunningGuardedApps -ExtraNames $GuardProcesses)
+    if ($guarded.Count -gt 0) {
+        throw ('Games/launchers/anti-cheats are running: ' + (Format-GuardedApps $guarded) + '. Close them first, or pass -AllowRunningApps if you accept dropping their connections.')
+    }
 }
 
 $bk = Backup-Karing -KaringDir $dir -OutRoot (Join-Path (Get-Location) '_pc_audit')

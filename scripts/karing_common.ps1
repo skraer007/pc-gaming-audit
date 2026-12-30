@@ -62,6 +62,46 @@ function Stop-KaringProcess {
     return @(Get-Process -Name karing, karingService -ErrorAction SilentlyContinue).Count
 }
 
+function Get-RunningGuardedApps {
+    param([string[]]$ExtraNames = @())
+    # Returns running games/launchers/anti-cheats that should block Karing restarts.
+    $names = @(
+        'steam.exe','steamwebhelper.exe','steamservice.exe',
+        'battle.net.exe','battle.net launcher.exe','epicgameslauncher.exe',
+        'riotclientservices.exe','riotclientux.exe','riotclientuxrender.exe','riot client.exe',
+        'eadesktop.exe','origin.exe','ubisoftconnect.exe','upc.exe','galaxyclient.exe','hoyoplay.exe',
+        'vgc.exe','vgtray.exe','easyanticheat.exe','easyanticheat_eos.exe','beservice.exe','beservice_x64.exe',
+        'xhunter1.exe','mhyprot2.exe','mhyprot3.exe','sguard64.exe','sguardsvc64.exe',
+        'overwatch.exe','valorant.exe','valorant-win64-shipping.exe','league of legends.exe','leagueclient.exe',
+        'leagueclientux.exe','genshinimpact.exe','yuanshen.exe','starrail.exe','zenlesszonezero.exe',
+        'cs2.exe','dota2.exe','r5apex.exe','fortniteclient-win64-shipping.exe','gta5.exe','rdr2.exe',
+        'eldenring.exe','cyberpunk2077.exe','wow.exe','wowclassic.exe'
+    )
+    foreach ($x in @($ExtraNames)) {
+        if ($x) { $names += ([string]$x).Trim().ToLowerInvariant() }
+    }
+    $result = New-Object 'System.Collections.Generic.List[object]'
+    $seen = @{}
+    foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+        $nm = ([string]$p.Name).ToLowerInvariant()
+        $ex = [string]$p.ExecutablePath
+        $kind = ''
+        if ($names -contains $nm) { $kind = 'game/launcher/anticheat' }
+        elseif ($ex -and ($ex -notmatch '(?i)wallpaper_engine|wallpaper64\.exe|wallpaper32\.exe') -and ($ex -match '(?i)\\(steamapps\\common|epic games|gog games|riot games|xboxgames|ea games|ubisoft|hoyoplay\\games|rockstar games|games)\\|\\xboxgames\\')) { $kind = 'game/library path' }
+        if (-not $kind) { continue }
+        $pidKey = [string]$p.ProcessId
+        if ($seen.ContainsKey($pidKey)) { continue }
+        $seen[$pidKey] = $true
+        $result.Add([pscustomobject]@{ Name = [string]$p.Name; PID = [int]$p.ProcessId; Kind = $kind; Path = $ex })
+    }
+    return $result
+}
+
+function Format-GuardedApps {
+    param($Items)
+    return (@($Items | Group-Object Name | ForEach-Object { if ($_.Count -gt 1) { $_.Name + ' x' + $_.Count } else { $_.Name } }) -join ', ')
+}
+
 function Start-KaringApp {
     param([string]$ExePath = '', [string]$TaskName = '', [string]$TaskPath = '')
     $task = $null
