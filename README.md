@@ -2,6 +2,12 @@
 
 **English** | [Русский](README.ru.md)
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Platform: Windows 10/11](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4)](https://www.microsoft.com/windows)
+[![PowerShell 5.1+](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE)](https://learn.microsoft.com/powershell/)
+[![Latest release](https://img.shields.io/github/v/release/skraer007/pc-gaming-audit)](https://github.com/skraer007/pc-gaming-audit/releases/latest)
+[![GitHub stars](https://img.shields.io/github/stars/skraer007/pc-gaming-audit?style=social)](https://github.com/skraer007/pc-gaming-audit/stargazers)
+
 A universal ZCode skill (plus PowerShell scripts) for **auditing and optimizing a Windows gaming PC** — any hardware, any games, any launchers.
 
 Two-stage workflow with final tests at the end and an evidence-first order:
@@ -136,7 +142,10 @@ pc-gaming-audit/
 ├── SKILL.md                     # main skill / prompt
 ├── README.md                    # English quick start
 ├── README.ru.md                 # Russian quick start
+├── CONTRIBUTING.md              # contribution rules
+├── CHANGELOG.md                 # release history
 ├── LICENSE                      # MIT
+├── .github/ISSUE_TEMPLATE/      # bug report / feature request templates
 ├── references/
 │   ├── 01-audit-commands.md     # commands and interpretation
 │   ├── 02-karing-zapret.md      # Karing/zapret guide + generic direct rules
