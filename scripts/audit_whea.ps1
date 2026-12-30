@@ -18,6 +18,7 @@ function HexToBytes([string]$h) {
 }
 function U32([byte[]]$b, [int]$o) { return [BitConverter]::ToUInt32($b, $o) }
 function U16([byte[]]$b, [int]$o) { return [BitConverter]::ToUInt16($b, $o) }
+function Bcd([byte]$x) { return [int]((($x >> 4) * 10) + ($x -band 0x0F)) }
 function GuidAt([byte[]]$b, [int]$o) {
     $g = New-Object 'byte[]' 16
     [Array]::Copy($b, $o, $g, 0, 16)
@@ -49,7 +50,16 @@ foreach ($e in $ev) {
         $b = HexToBytes $hex
         if ($b.Length -lt 128) { W ('  raw too short=' + $b.Length); continue }
         W ('  raw_bytes=' + $b.Length + ' sig=' + [System.Text.Encoding]::ASCII.GetString($b, 0, 4) + ' rev=0x' + (U16 $b 4).ToString('X4') + ' secCount=' + (U16 $b 10) + ' severity=' + (U32 $b 12))
-        try { W ('  timestamp=' + [DateTime]::FromFileTimeUtc([BitConverter]::ToUInt64($b, 24)).ToString('yyyy-MM-dd HH:mm:ss')) } catch { }
+        $tsText = 'UNVERIFIED'
+        try {
+            $sec = Bcd $b[24]; $min = Bcd $b[25]; $hr = Bcd $b[26]
+            $day = Bcd $b[28]; $mo = Bcd $b[29]; $yr = Bcd $b[30]; $cen = Bcd $b[31]
+            if ($yr -lt 100) { $yr = $cen * 100 + $yr }
+            if ($hr -le 23 -and $min -le 59 -and $sec -le 59 -and $day -ge 1 -and $day -le 31 -and $mo -ge 1 -and $mo -le 12 -and $yr -ge 2000 -and $yr -le 2100) {
+                $tsText = [datetime]::new($yr, $mo, $day, $hr, $min, $sec).ToString('yyyy-MM-dd HH:mm:ss')
+            }
+        } catch { }
+        W ('  timestamp=' + $tsText + ' (CPER BCD)')
         W ('  platformGuid=' + (GuidAt $b 32) + ' creatorGuid=' + (GuidAt $b 48))
         $sc = (U16 $b 10)
         for ($s = 0; $s -lt $sc; $s++) {
@@ -57,7 +67,7 @@ foreach ($e in $ev) {
             if ($o + 72 -gt $b.Length) { break }
             $so = U32 $b $o
             $sl = U32 $b ($o + 4)
-            $g = (GuidAt $b ($o + 20)).ToLower()
+            $g = (GuidAt $b ($o + 16)).ToLower()
             $nm = $known[$g]
             if (-not $nm) { $nm = 'unknown' }
             W ('  section ' + $s + ': offset=0x' + $so.ToString('X') + ' len=' + $sl + ' type=' + $g + ' [' + $nm + '] sev=' + (U32 $b ($o + 12)))

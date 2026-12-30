@@ -157,6 +157,7 @@ pc-gaming-audit/
     ├── analyze_hwinfo_log.ps1   # HWiNFO CSV: температуры/частоты/питание/вентиляторы/троттлинг
     ├── analyze_presentmon_log.ps1 # PresentMon CSV: средний FPS, 1% low, 0.1% low, фризы
     ├── analyze_latencymon_log.ps1 # отчёт LatencyMon: DPC/ISR/латентность, pagefaults, драйверы
+    ├── verify_report.ps1        # самопроверка: IP/версии в отчёте должны быть в сырых файлах
     ├── audit_zapret.ps1         # read-only осмотр zapret + конфликты
     ├── zapret_apply.ps1         # правки списков/ImagePath zapret с бэкапом/откатом/guard
     ├── karing_inspect.ps1       # read-only осмотр Karing

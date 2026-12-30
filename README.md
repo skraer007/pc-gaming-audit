@@ -157,6 +157,7 @@ pc-gaming-audit/
     ├── analyze_hwinfo_log.ps1   # HWiNFO CSV: temps/clocks/power/fans/throttling
     ├── analyze_presentmon_log.ps1 # PresentMon CSV: avg FPS, 1% low, 0.1% low, stutters
     ├── analyze_latencymon_log.ps1 # LatencyMon report: DPC/ISR/interrupt latency, pagefaults, drivers
+    ├── verify_report.ps1        # self-check: report IPs/versions must exist in raw audit files
     ├── audit_zapret.ps1         # read-only zapret inspection + conflicts
     ├── zapret_apply.ps1         # zapret list/ImagePath changes with backup/rollback/guard
     ├── karing_inspect.ps1       # read-only Karing inspection

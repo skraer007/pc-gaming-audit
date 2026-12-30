@@ -33,6 +33,7 @@ If a command is unavailable or access is denied, write `UNVERIFIED` and the reas
 | `logs/` | user test logs: `hwinfo.csv`, `presentmon.csv`, `latencymon.txt` (or `.html`); optional `logs/before/` |
 | `hwinfo_analysis.txt`, `presentmon_analysis.txt`, `latencymon_analysis.txt` | compact analyses from the final-test scripts |
 | `report.md` | compact stage 1 report |
+| `report_check.txt` | self-check output from `verify_report.ps1`: IPv4/4-part versions in reports that are missing from raw audit files |
 | `progress.md` | stage/state for `/compact` and resuming (update after each large stage) |
 
 ## 1. M1 — system, hardware, power, security

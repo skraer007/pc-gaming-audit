@@ -20,6 +20,11 @@ Respond in the user's language. Keep the chat report compact and factual; keep r
 9. **Universal by design.** Never assume specific games, launchers, install paths, GPU vendor, laptop/desktop, drive layout, VPN/proxy tool or its version, port, or task name. Detect them. Skip modules that do not apply.
 10. **Context hygiene.** After every large stage (audit report, plan approval, each big fix group) save the current state to `_pc_audit/progress.md` and ask the user to run `/compact`. After compaction (or in a new chat), read `_pc_audit/progress.md` and the reports first, then continue. Never paste raw logs/dumps into chat; they only live in files.
 11. **Plain language for absolute beginners.** Many users do not know what PowerShell, a driver, BIOS, or a registry is. Answer so a complete beginner can follow: short sentences, numbered steps, exact buttons/menus. Explain every unavoidable technical word in everyday words the first time (for example: "драйвер — это программа, которая объясняет Windows, как работать с видеокартой"). Do not dump command output or English jargon; if the user must do something, say exactly where to click ("нажмите кнопку Пуск, введите «Диспетчер устройств», нажмите Enter"). If you can run a command yourself, do it instead of asking the user. Always say what will happen, whether the PC will restart, and whether the screen may blink. Put the simple explanation first; technical details can go in a short "if you want details" note. See "Plain-language communication" below.
+12. **Copy facts verbatim; never retype from memory.** IP addresses, driver/BIOS versions, dates, event counts, IDs, and filenames must be copied exactly from the raw audit files (`_pc_audit/*.txt|json|csv`), not retyped from a summary or remembered context. Before delivering any report (`report.md`, `stage2_report.md`, `progress.md`, `final_tests.md`), run:
+    ```powershell
+    & "$S\scripts\verify_report.ps1" -OutDir $audit
+    ```
+    Fix every `MISMATCH`; explain/mark every `CHECK` (derived or `UNVERIFIED`). Do not call a tool "installed" if it was only downloaded; say "downloaded / ready to install".
 
 ### Plain-language communication (beginner mode)
 
@@ -227,7 +232,7 @@ Save `_pc_audit/report.md`; keep chat compact:
 
 Never dump raw JSON/CSV/logs into chat. Show a short excerpt only if requested.
 
-After saving the report: update `_pc_audit/progress.md` (stage = report delivered, key findings, plan, open questions) and ask the user to run `/compact` before the next large stage.
+After saving the report: run `& "$S\scripts\verify_report.ps1" -OutDir $audit` and fix any `MISMATCH` (IP/version not found in raw files). Then update `_pc_audit/progress.md` (stage = report delivered, key findings, plan, open questions) and ask the user to run `/compact` before the next large stage. Update `progress.md` with the same exact values; run `verify_report.ps1` again if you edited it.
 
 ## 3. Stage 2 — plan approval and baseline decision
 
@@ -420,6 +425,7 @@ Before the final answer, check:
 - all raw files are in `_pc_audit/`; JSON/CSV parse and are non-empty; WER reports archived to `_pc_audit/wer_evidence/` before any cleanup;
 - Stage 1 changed nothing; Stage 2 has backups and rollback;
 - drivers: `audit_drivers.ps1` result reported; any downloaded driver is in `_pc_audit\drivers\` with `README_INSTALL.txt`; silent install/`-Install` only with explicit approval; verification after reboot planned; rollback explained in simple words;
+- `verify_report.ps1` was run and its result is not `REVIEW` (no uncaught IP/version mismatches); every `CHECK` is resolved or marked derived/`UNVERIFIED`; reports do not call downloaded-only tools "installed";
 - the report has "What I checked" and `UNVERIFIED` items; includes freshness windows, dump/WER timeline, correlations, driver summary, baseline/final-test status, pre-existing Recycle Bin contents (if cleanup was discussed), and detection sources;
 - no huge logs/dumps in chat; final test logs analyzed (or `UNVERIFIED` with clear next step); true input lag marked `UNVERIFIED` unless measured by a dedicated method;
 - the answer is understandable to a complete beginner: technical words explained, click-by-click steps where the user must act, no unexplained PowerShell/jargon;
@@ -449,6 +455,7 @@ Final message format: **Summary (in simple words) → Findings → What I change
 - `scripts/analyze_hwinfo_log.ps1` — parses HWiNFO sensor CSV (temperatures, clocks, power, fans, throttling flags).
 - `scripts/analyze_presentmon_log.ps1` — parses PresentMon CSV (avg FPS, 1% low, 0.1% low, median/worst frame, stutters, dropped).
 - `scripts/analyze_latencymon_log.ps1` — parses saved LatencyMon report (interrupt/DPC/ISR times, hard pagefaults, drivers).
+- `scripts/verify_report.ps1` — read-only self-check: scans report markdown files and flags IPv4/4-part version values that do not appear in raw audit files (catches retyped/hallucinated facts).
 - `scripts/audit_zapret.ps1` — read-only zapret inspection (ImagePath, raw filter, exclusions, WinDivert, Karing conflicts, events).
 - `scripts/zapret_apply.ps1` — backup/rollback zapret list/ImagePath changes, restart/verify, running-app guard.
 - `scripts/karing_inspect.ps1` — read-only Karing inspection and live connections.

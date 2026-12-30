@@ -82,6 +82,7 @@ Cleanup is never P0/P1. Recycle Bin pre-existing contents: <count/notable items 
 ## Context state
 
 - `_pc_audit/progress.md`: stage, decisions, backups, next step; ask user to run `/compact` after this report.
+- Fact check: run `verify_report.ps1 -OutDir _pc_audit`; `report_check.txt` must not be `REVIEW` (copy IPs/versions/counts verbatim from raw files).
 
 ## UNVERIFIED
 
@@ -176,7 +177,7 @@ Logs: `_pc_audit/logs/hwinfo.csv`, `presentmon.csv`, `latencymon.txt`.
 ## Tone and limits
 
 - Short, factual, no fluff and no invented values.
-- Every claim comes from command/file output; otherwise `UNVERIFIED`.
+- Every claim comes from command/file output; otherwise `UNVERIFIED`. Copy IPs, versions, dates, counts and IDs verbatim from raw files — never retype from memory; run `verify_report.ps1` before delivery.
 - **Beginner-friendly:** explain technical words in everyday language, give click-by-click steps when the user must act, never paste command output or unexplained English jargon; start with the simple meaning for the user.
 - Never paste raw logs/JSON/CSV in chat; if needed, show a 3–10 line excerpt.
 - Do not promise "100% gain"; state what changes, how it will be verified, and how to roll back.
